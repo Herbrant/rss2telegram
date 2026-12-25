@@ -317,6 +317,17 @@ def absurd_rate_limit_is_capped(s):
     assert "waiting 86400 s" in bot.output(), bot.output()
 
 
+def oversized_feed_is_refused(s):
+    bot = s.ready_bot()
+    s.mock.add("x" * (17 * 1024 * 1024))
+    wait_for(lambda: "Response larger than 16 MB" in bot.output(), "the size limit")
+    with s.mock.lock:
+        s.mock.items.clear()
+    s.mock.add("a")
+    wait_for(lambda: s.mock.sent, "a message")
+    assert s.mock.titles() == ["a"], "published the oversized item"
+
+
 def wrong_token_exits(s):
     s.mock.chat_reply = (401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
     bot = s.bot()
@@ -349,6 +360,7 @@ SCENARIOS = [
     retention,
     stops_quickly_while_waiting,
     absurd_rate_limit_is_capped,
+    oversized_feed_is_refused,
     wrong_token_exits,
     secrets_stay_out_of_the_log,
 ]

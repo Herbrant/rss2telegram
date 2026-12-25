@@ -36,7 +36,10 @@ class Mock:
                     self.send_header(name, value)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.wfile.write(body)
+                except ConnectionError:  # the bot refuses oversized replies
+                    self.close_connection = True
 
             def do_GET(self):
                 with mock.lock:

@@ -11,7 +11,7 @@ static size_t on_body(char *data, size_t size, size_t count, void *userdata)
     size_t len = size * count;
     if (len > MAX_BODY_SIZE - body->len) {
         log_error("Response larger than %u MB", MAX_BODY_SIZE / (1024 * 1024));
-        return CURL_WRITEFUNC_ERROR;
+        return 0; /* an error, as len > 0; CURL_WRITEFUNC_ERROR needs curl 7.87 */
     }
     sb_append(body, data, len);
     return len;
