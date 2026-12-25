@@ -55,7 +55,7 @@ Text formats: `feed_item` title, description and author hold HTML (Atom plain te
 - Never log URLs or connection strings: the Telegram URL contains the token and `DATABASE_URL` the password. An integration scenario checks this.
 - Exit with an error only for invalid configuration, failed initialisation, or a token or chat that Telegram rejects at startup. Log and retry everything else.
 - An empty environment variable means unset, because Compose passes unset ones as empty strings. A new variable goes in `config.c`/`config.h`, `compose.yaml`, `.env.example`, the README table and the `names` list in `tests/test_unit.c`.
-- Allocate with `xcalloc`, `xstrdup` and `strbuf`, which abort when memory runs out, so callers do not check for NULL.
+- Allocate with `xmalloc`, `xrealloc`, `xcalloc`, `xstrdup` and `strbuf`, which abort when memory runs out, so callers do not check for NULL. `main.c` makes libxml2 use them too, because its functions report a failed allocation as missing content.
 - `make test` links only the sources in `UNIT_SRC` (`Makefile`); code in `db.c`, `http.c`, `telegram.c` and `main.c` is covered by the integration scenarios.
 
 ## Releases

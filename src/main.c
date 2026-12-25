@@ -106,6 +106,11 @@ int main(void)
         config_free(&a.cfg);
         return status;
     }
+#ifndef __APPLE__ /* its libxml2 refuses custom allocators */
+    /* Otherwise a failed allocation in libxml2 would look like missing content,
+     * and the item would be recorded without being published. */
+    xmlMemSetup(free, xmalloc, xrealloc, xstrdup);
+#endif
     xmlInitParser();
     if (stop_init() && curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK &&
         (a.curl = curl_easy_init())) {

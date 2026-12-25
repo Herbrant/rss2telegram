@@ -19,6 +19,22 @@ static void out_of_memory(void)
     abort();
 }
 
+void *xmalloc(size_t size)
+{
+    void *p = malloc(size ? size : 1);
+    if (!p)
+        out_of_memory();
+    return p;
+}
+
+void *xrealloc(void *p, size_t size)
+{
+    p = realloc(p, size ? size : 1);
+    if (!p)
+        out_of_memory();
+    return p;
+}
+
 void *xcalloc(size_t count, size_t size)
 {
     void *p = calloc(count ? count : 1, size ? size : 1);
@@ -43,10 +59,7 @@ static void sb_reserve(strbuf *sb, size_t extra)
     size_t cap = sb->cap ? sb->cap : 64;
     while (cap < need)
         cap *= 2;
-    char *data = realloc(sb->data, cap);
-    if (!data)
-        out_of_memory();
-    sb->data = data;
+    sb->data = xrealloc(sb->data, cap);
     sb->cap = cap;
 }
 

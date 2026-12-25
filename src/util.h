@@ -25,6 +25,8 @@ void sb_free(strbuf *sb);
 char *sb_take(strbuf *sb);
 
 /* Allocation helpers: they abort the process when memory runs out. */
+void *xmalloc(size_t size);
+void *xrealloc(void *p, size_t size);
 void *xcalloc(size_t count, size_t size);
 char *xstrdup(const char *s);
 
