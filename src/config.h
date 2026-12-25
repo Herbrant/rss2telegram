@@ -3,6 +3,9 @@
 
 #include <stdbool.h>
 
+#define URL_MAX_LENGTH 2048
+#define POLL_INTERVAL_MAX 604800 /* seconds */
+
 typedef struct {
     const char *bot_token;
     const char *chat_id;
@@ -21,6 +24,8 @@ typedef struct {
 
 /* Reads the environment. Logs every problem and returns false if any. */
 bool config_load(config *cfg);
+/* Only the database settings, for programs that do not use Telegram. */
+bool config_load_database(config *cfg);
 void config_free(config *cfg);
 
 #endif

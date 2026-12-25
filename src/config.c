@@ -12,7 +12,6 @@
 
 #define DEFAULT_TEMPLATE "<b>{title}</b>\\n\\n{link}"
 #define DEFAULT_API_URL "https://api.telegram.org"
-#define URL_MAX_LENGTH 2048
 
 /* Compose passes unset variables as empty strings: treat both the same. */
 static const char *env(const char *name)
@@ -100,6 +99,28 @@ static void check_url(const char *name, const char *url, bool *ok)
     }
 }
 
+bool config_load_database(config *cfg)
+{
+    cfg->database_url = env("DATABASE_URL");
+    if (!cfg->database_url) {
+        cfg->database_url = "";
+        if (!env("PGHOST") && !env("PGSERVICE")) {
+            log_error("DATABASE_URL (or PGHOST, PGUSER, PGPASSWORD and PGDATABASE) is required");
+            return false;
+        }
+        return true;
+    }
+    /* libpq's message would quote the URL, and the password with it. */
+    PQconninfoOption *options = PQconninfoParse(cfg->database_url, NULL);
+    if (!options) {
+        log_error("DATABASE_URL is not valid; expected postgresql://user:password@host/name "
+                  "with special characters percent-encoded");
+        return false;
+    }
+    PQconninfoFree(options);
+    return true;
+}
+
 bool config_load(config *cfg)
 {
     bool ok = true;
@@ -123,23 +144,7 @@ bool config_load(config *cfg)
     cfg->feed_url = env_required("FEED_URL", &ok);
     check_url("FEED_URL", cfg->feed_url, &ok);
 
-    cfg->database_url = env("DATABASE_URL");
-    if (!cfg->database_url) {
-        if (!env("PGHOST") && !env("PGSERVICE")) {
-            log_error("DATABASE_URL (or PGHOST, PGUSER, PGPASSWORD and PGDATABASE) is required");
-            ok = false;
-        }
-        cfg->database_url = "";
-    } else {
-        /* libpq's message would quote the URL, and the password with it. */
-        PQconninfoOption *options = PQconninfoParse(cfg->database_url, NULL);
-        if (!options) {
-            log_error("DATABASE_URL is not valid; expected postgresql://user:password@host/name "
-                      "with special characters percent-encoded");
-            ok = false;
-        }
-        PQconninfoFree(options);
-    }
+    ok = config_load_database(cfg) && ok;
 
     const char *api_url = env("TELEGRAM_API_URL");
     cfg->api_url = xstrdup(api_url ? api_url : DEFAULT_API_URL);
@@ -157,7 +162,7 @@ bool config_load(config *cfg)
         ok = false;
     }
 
-    cfg->poll_interval = env_long("POLL_INTERVAL", 300, 1, 604800, &ok);
+    cfg->poll_interval = env_long("POLL_INTERVAL", 300, 1, POLL_INTERVAL_MAX, &ok);
     cfg->initial_posts = env_long("INITIAL_POSTS", 0, 0, 1000, &ok);
     cfg->description_max = env_long("DESCRIPTION_MAX_LENGTH", 300, 1, 3000, &ok);
     cfg->retention_days = env_long("RETENTION_DAYS", 90, 1, 36500, &ok);

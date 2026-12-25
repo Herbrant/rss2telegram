@@ -13,4 +13,6 @@ Notable changes for people who run the bot. The format follows
 - Configuration through environment variables, including the message template.
 - History in PostgreSQL: an item is never lost, and at worst published twice after a
   crash. A second bot for the same feed and chat stands by and takes over.
+- `import-rsstt`, which imports the history of all the subscriptions of
+  RSS-to-Telegram-Bot from its SQLite database and prints the settings for each bot.
 - Docker images for amd64 and arm64 at `ghcr.io/herbrant/rss2telegram`.

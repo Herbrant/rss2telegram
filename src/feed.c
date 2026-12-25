@@ -277,6 +277,16 @@ static xmlDocPtr read_xml(const char *data, size_t len, const char *base_url)
                          XML_PARSE_NONET | XML_PARSE_NOERROR | XML_PARSE_NOWARNING);
 }
 
+void feed_init(void)
+{
+#ifndef __APPLE__ /* its libxml2 refuses custom allocators */
+    /* Otherwise a failed allocation in libxml2 would look like missing content,
+     * and the item would be recorded without being published. */
+    xmlMemSetup(free, xmalloc, xrealloc, xstrdup);
+#endif
+    xmlInitParser();
+}
+
 bool feed_parse(const char *data, size_t len, const char *base_url, feed *out)
 {
     *out = (feed){0};

@@ -1,21 +1,24 @@
-"""Runs the real bot against a temporary PostgreSQL cluster and a fake Telegram.
+"""Runs the real programs against a temporary PostgreSQL cluster and a fake Telegram.
 
-Usage: python3 tests/integration.py <bot binary> <PostgreSQL bin directory>
+Usage: python3 tests/integration.py <bot> <PostgreSQL bin directory> <importer>
 """
 
+import json
 import os
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from mock_server import Mock
 
-BOT, PG_BIN = sys.argv[1], sys.argv[2]
+BOT, PG_BIN, IMPORTER = sys.argv[1:4]
 TOKEN = "123:SECRET-token"
 
 
@@ -346,6 +349,159 @@ def secrets_stay_out_of_the_log(s):
         assert "hunter2" not in log and "SECRET" not in log, log
 
 
+class RSStT:
+    """The parts of an RSS-to-Telegram-Bot database that the importer reads."""
+
+    def __init__(self):
+        self.dir = tempfile.mkdtemp(prefix="r2t-rsstt ?#%")  # characters special in URIs
+        self.path = os.path.join(self.dir, "db.sqlite3")
+        self.db = sqlite3.connect(self.path)
+        self.db.executescript(
+            "PRAGMA journal_mode = WAL;"
+            "CREATE TABLE feed (id INTEGER PRIMARY KEY, link TEXT, title TEXT, entry_hashes TEXT);"
+            "CREATE TABLE user (id INTEGER PRIMARY KEY, interval INT, notify INT, link_preview INT);"
+            "CREATE TABLE sub (id INTEGER PRIMARY KEY, state INT, user_id INT, feed_id INT,"
+            " interval INT, notify INT, link_preview INT);"
+            "CREATE TABLE option (key TEXT, value TEXT);"
+        )
+
+    def add(self, table, *values):
+        marks = ",".join("?" * len(values))
+        self.db.execute("INSERT INTO %s VALUES (%s)" % (table, marks), values)
+
+    def feed(self, number, url, titles):
+        hashes = [hex(zlib.crc32(t.encode()))[2:] for t in titles]  # as RSStT computes them
+        self.add("feed", number, url, "Feed %d" % number, json.dumps(hashes) if hashes else None)
+
+    def sub(self, chat, feed, state=1, interval=None, notify=-100, preview=-100):
+        self.add("sub", None, state, chat, feed, interval, notify, preview)
+
+    def close(self):
+        self.db.commit()
+        self.db.close()  # also empties the write-ahead log
+
+    def run(self, s):
+        """Runs the importer on a read-only folder, like the documented command."""
+        os.chmod(self.dir, 0o500)
+        try:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
+            env["DATABASE_URL"] = s.database.replace("bot@", "bot:hunter2@")
+            result = subprocess.run(
+                [IMPORTER, self.path], env=env, capture_output=True, text=True, timeout=30
+            )
+        finally:
+            os.chmod(self.dir, 0o700)
+            shutil.rmtree(self.dir)
+        assert "Sanitizer" not in result.stderr and "runtime error" not in result.stderr, result
+        assert "hunter2" not in result.stderr and "://" not in result.stderr, result.stderr
+        return result
+
+
+def import_from_rsstt(s):
+    # A CRC32 that starts with zero, because RSStT does not pad it.
+    short = next(t for t in map(str, range(1000)) if zlib.crc32(t.encode()) < 1 << 24)
+    s.mock.add("a", "caff\u00e8", short, "new")
+    url = "http://127.0.0.1:%d/rss" % s.mock.port
+    old = RSStT()
+    old.feed(1, url, ["gone", "a", "caff\u00e8", short])
+    old.feed(2, url + "?key=$x", ["a"])
+    old.add("user", -1001, None, 1, 0)
+    old.add("user", 42, 30, 0, -1)
+    old.add("option", "default_interval", "7")
+    old.sub(-1001, 1)
+    old.sub(42, 1)
+    old.sub(42, 2, state=0)
+    old.sub(-1001, 2, interval=20000, notify=0, preview=-1)
+    old.close()
+    result = old.run(s)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == (
+        "# Settings for each bot, to copy into its own .env\n\n"
+        "# RSStT feed 1: Feed 1\nTELEGRAM_CHAT_ID=-1001\nFEED_URL=%s\nPOLL_INTERVAL=420\n\n"
+        "# RSStT feed 1: Feed 1\nTELEGRAM_CHAT_ID=42\nFEED_URL=%s\nPOLL_INTERVAL=1800\n"
+        "DISABLE_NOTIFICATION=true\nDISABLE_PREVIEW=true\n\n"
+        "# RSStT feed 2: Feed 2\nTELEGRAM_CHAT_ID=-1001\nFEED_URL='%s?key=$x'\n"
+        "POLL_INTERVAL=604800\nDISABLE_NOTIFICATION=true\nDISABLE_PREVIEW=true\n" % (url, url, url)
+    ), result.stdout
+    pairs = "SELECT count(*), count(initialized_at) FROM rss2telegram.feeds"
+    assert s.postgres.sql(pairs, s.name) == "3|3"
+
+    s.bot(TELEGRAM_CHAT_ID="-1001")
+    s.bot(TELEGRAM_CHAT_ID="42")
+    wait_for(lambda: len(s.mock.sent) == 2, "one message per chat")
+    settle(s.mock, 4)
+    assert s.mock.titles() == ["new", "new"], s.mock.titles()
+    assert sorted(m["chat_id"] for m in s.mock.sent) == ["-1001", "42"]
+
+
+def import_without_matches_stays_silent(s):
+    s.mock.add("a", "b")
+    old = RSStT()
+    old.feed(1, "http://127.0.0.1:%d/rss" % s.mock.port, ["other"])
+    old.feed(2, "http://127.0.0.1:%d/2" % s.mock.port, [])
+    old.add("user", 42, None, 1, 0)
+    old.sub(42, 1)
+    old.sub(42, 2)
+    old.close()
+    result = old.run(s)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count("RSStT knows none of the 2 items") == 2, result.stderr
+    s.ready_bot(TELEGRAM_CHAT_ID="42")
+    assert s.mock.sent == []
+    s.mock.add("c")
+    wait_for(lambda: s.mock.sent, "a message")
+    assert s.mock.titles() == ["c"], s.mock.titles()
+
+
+def import_reads_the_write_ahead_log(s):
+    s.mock.add("a", "b")
+    old = RSStT()
+    old.feed(1, "http://127.0.0.1:%d/rss" % s.mock.port, ["a"])
+    old.add("user", 42, None, 1, 0)
+    old.sub(42, 1)
+    old.db.commit()
+    assert os.path.getsize(old.path + "-wal") > 0
+    # A copy, as left by an RSStT that was killed.
+    killed = RSStT()
+    killed.close()
+    for suffix in ("", "-wal", "-shm"):
+        shutil.copy(old.path + suffix, killed.path + suffix)
+    old.close()
+    shutil.rmtree(old.dir)
+    result = killed.run(s)
+    assert result.returncode == 0, result.stderr
+    assert "1 items already published, 1 left to publish" in result.stderr, result.stderr
+
+
+def import_reports_failures(s):
+    s.mock.add("a")
+    s.ready_bot(TELEGRAM_CHAT_ID="42")
+    old = RSStT()
+    old.feed(1, "http://127.0.0.1:1/rss", ["a"])
+    old.feed(2, "ftp://127.0.0.1/rss", ["a"])
+    old.feed(3, "http://127.0.0.1:%d/rss" % s.mock.port, ["a"])
+    old.add("user", 42, None, 1, 0)
+    old.add("user", 43, None, 1, 0)
+    for feed in (1, 2, 3):
+        old.sub(42, feed)
+    old.sub(43, 3)
+    old.close()
+    result = old.run(s)
+    assert result.returncode == 1, result.stderr
+    assert "Feed 1, chat 42: not imported" in result.stderr, result.stderr
+    assert "Feed 2, chat 42: not imported" in result.stderr, result.stderr
+    assert "A bot is already publishing" in result.stderr, result.stderr
+    assert "Feed 3, chat 42: not imported" in result.stderr, result.stderr
+    assert "Feed 3, chat 43: 1 items already published" in result.stderr, result.stderr
+    assert "4 active subscriptions, 3 not imported" in result.stderr, result.stderr
+
+    empty = RSStT()
+    empty.db.execute("DROP TABLE sub")
+    empty.close()
+    result = empty.run(s)
+    assert result.returncode == 1 and "upgrade RSStT" in result.stderr, result.stderr
+
+
 SCENARIOS = [
     first_run_is_silent_then_new_items_once,
     initial_posts,
@@ -363,6 +519,10 @@ SCENARIOS = [
     oversized_feed_is_refused,
     wrong_token_exits,
     secrets_stay_out_of_the_log,
+    import_from_rsstt,
+    import_without_matches_stays_silent,
+    import_reads_the_write_ahead_log,
+    import_reports_failures,
 ]
 
 

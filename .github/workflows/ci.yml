@@ -25,7 +25,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libcurl4-openssl-dev libxml2-dev libpq-dev pkg-config postgresql
+            libcurl4-openssl-dev libxml2-dev libpq-dev libsqlite3-dev pkg-config postgresql
       - name: Build without warnings
         run: make -j4 all CFLAGS="-O2 -g -Werror"
       - name: Unit tests

@@ -65,6 +65,46 @@ new history, so it counts as a first run.
 
 A second bot with the same pair stands by and takes over if the first one stops.
 
+## Moving from RSS-to-Telegram-Bot
+
+`import-rsstt`, included in the image, carries over the publishing history of
+[RSS-to-Telegram-Bot](https://github.com/Rongronggg9/RSS-to-Telegram-Bot) from its
+SQLite database, for all the active subscriptions at once.
+
+1. Stop RSS-to-Telegram-Bot and back up its `config` folder.
+2. Prepare `.env` as in the quick start, but do not start the bot yet. Then run the
+   import, giving it the whole folder, because recent changes may be in a second file
+   next to the database:
+
+   ```sh
+   docker compose run --rm -v /path/to/rsstt/config:/old:ro \
+     --entrypoint import-rsstt bot /old/db.sqlite3
+   ```
+
+3. The import prints the settings of each subscription. Copy each block into the
+   `.env` of its own bot and start the bots. Keep `FEED_URL` and the numeric
+   `TELEGRAM_CHAT_ID` exactly as printed: anything else, including `@channelname`,
+   starts a new history.
+
+The old database holds only short checksums of the items, so the import downloads each
+feed to recognise them. This has some consequences:
+
+- Items that the old bot had not seen yet are published when the new one starts.
+- Items that have left the feed are not imported. They would be published again only
+  if they came back.
+- In rare feeds whose items have no ID and a relative link, those items are not
+  recognised and may be published again.
+- If no item of a feed is recognised, the bot starts as on a first run and publishes
+  only later items.
+- If a feed cannot be downloaded, the others are still imported and the command ends
+  with an error. Run it again before starting the bot of that feed.
+
+The interval, silent messages and disabled link previews are carried over. Telegraph,
+media, hashtags, custom titles and the other formatting options have no equivalent;
+see [Message template](#message-template).
+
+If the file is not readable by every user, add `--user` with the ID of its owner.
+
 ## Behaviour worth knowing
 
 - An item is recorded only after Telegram accepts it, so failures never lose news.
@@ -93,13 +133,13 @@ own, run `docker build -t rss2telegram .`.
 
 ## Development
 
-Needs a C17 compiler, make, libcurl 7.85+, libxml2 and libpq. The integration tests
-also need Python 3 and the PostgreSQL server programs.
+Needs a C17 compiler, make, libcurl 7.85+, libxml2, libpq and SQLite 3.38+. The
+integration tests also need Python 3 and the PostgreSQL server programs.
 
 ```sh
-make               # build/rss2telegram
+make               # build/rss2telegram and build/import-rsstt
 make test          # unit tests with address and undefined-behaviour sanitizers
-make integration   # the real bot, a temporary PostgreSQL and a fake Telegram
+make integration   # the real programs, a temporary PostgreSQL and a fake Telegram
 make format        # format the C and Python sources
 make format-check  # only check the formatting
 ```
