@@ -307,6 +307,16 @@ def stops_quickly_while_waiting(s):
     s.stop_all()  # checks the time and the exit code
 
 
+def absurd_rate_limit_is_capped(s):
+    bot = s.ready_bot()
+    s.mock.replies = [(429, {"ok": False, "parameters": {"retry_after": 10**20}})]
+    s.mock.add("a")
+    wait_for(lambda: "Rate limited" in bot.output(), "rate limiting")
+    time.sleep(1)
+    assert len(s.mock.attempts) == 1, "did not wait"
+    assert "waiting 86400 s" in bot.output(), bot.output()
+
+
 def wrong_token_exits(s):
     s.mock.chat_reply = (401, {"ok": False, "error_code": 401, "description": "Unauthorized"})
     bot = s.bot()
@@ -338,6 +348,7 @@ SCENARIOS = [
     failed_write_is_retried_before_sending_more,
     retention,
     stops_quickly_while_waiting,
+    absurd_rate_limit_is_capped,
     wrong_token_exits,
     secrets_stay_out_of_the_log,
 ]

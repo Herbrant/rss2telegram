@@ -17,7 +17,8 @@ typedef enum {
  * an unreachable server is just logged. */
 bool telegram_check(CURL *curl, const config *cfg);
 
-/* Publishes one item, waiting as long as Telegram's rate limiting asks. */
+/* Publishes one item, waiting as long as Telegram's rate limiting asks, up to
+ * one day. */
 send_result telegram_send(CURL *curl, const config *cfg, const char *feed_title,
                           const feed_item *item);
 

@@ -9,6 +9,7 @@
 
 #define TITLE_MAX_CHARS 512
 #define DEFAULT_RETRY_AFTER 5
+#define MAX_RETRY_AFTER 86400 /* a longer wait can only be a broken reply */
 
 static void add_field(strbuf *form, const char *name, const char *value)
 {
@@ -124,6 +125,8 @@ static send_result send_message(CURL *curl, const config *cfg, const char *html,
         if (status == 429) {
             if (retry_after < 1)
                 retry_after = DEFAULT_RETRY_AFTER;
+            if (retry_after > MAX_RETRY_AFTER)
+                retry_after = MAX_RETRY_AFTER;
             log_warn("Rate limited by Telegram, waiting %ld s", retry_after);
             stop_sleep(retry_after);
         } else if (status == 400 && use_html) {
