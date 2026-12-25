@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xml:base="https://example.org/blog/">
+  <title>Atom blog</title>
+  <entry>
+    <id>urn:1</id>
+    <title>Use &lt;b&gt; wisely</title>
+    <link rel="enclosure" href="https://example.org/file.mp3"/>
+    <link href="post-1"/>
+    <summary type="html">&lt;b&gt;Bold&lt;/b&gt; text</summary>
+    <author><name>Bob</name></author>
+    <updated>2026-12-25T10:00:00Z</updated>
+  </entry>
+  <entry>
+    <id>urn:2</id>
+    <title type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">An <em>x</em>html title</div></title>
+    <link rel="alternate" href="https://example.org/2"/>
+  </entry>
+</feed>

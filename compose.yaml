@@ -1,0 +1,48 @@
+services:
+  bot:
+    build: .
+    image: rss2telegram
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set it in .env}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:?set it in .env}
+      FEED_URL: ${FEED_URL:?set it in .env}
+      PGHOST: db
+      PGUSER: rss2telegram
+      PGPASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      PGDATABASE: rss2telegram
+      # Optional: empty means the default.
+      MESSAGE_TEMPLATE: ${MESSAGE_TEMPLATE:-}
+      POLL_INTERVAL: ${POLL_INTERVAL:-}
+      INITIAL_POSTS: ${INITIAL_POSTS:-}
+      DESCRIPTION_MAX_LENGTH: ${DESCRIPTION_MAX_LENGTH:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-}
+      DISABLE_PREVIEW: ${DISABLE_PREVIEW:-}
+      DISABLE_NOTIFICATION: ${DISABLE_NOTIFICATION:-}
+      TELEGRAM_THREAD_ID: ${TELEGRAM_THREAD_ID:-}
+      TELEGRAM_API_URL: ${TELEGRAM_API_URL:-}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  db:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rss2telegram
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+      POSTGRES_DB: rss2telegram
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      # Over TCP: the temporary server used during initialisation has no TCP.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "rss2telegram"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db:

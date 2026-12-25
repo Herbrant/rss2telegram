@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/">
+  <channel rdf:about="https://example.net/"><title>RDF feed</title></channel>
+  <item rdf:about="https://example.net/1"><title>Perché</title><link>https://example.net/1</link></item>
+</rdf:RDF>

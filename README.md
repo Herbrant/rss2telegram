@@ -1,0 +1,102 @@
+# rss2telegram
+
+A small bot, written in C, that publishes the news of an RSS or Atom feed to a
+Telegram channel or group. It is configured with environment variables and keeps
+its only state, the list of items already published, in PostgreSQL.
+
+## Quick start
+
+1. Create a bot with [@BotFather](https://t.me/BotFather) and copy its token.
+2. Add the bot to your channel as an administrator allowed to post messages, or to
+   your group as a member.
+3. Configure and start it:
+
+   ```sh
+   cp .env.example .env    # then edit .env
+   docker compose up -d --build
+   docker compose logs -f bot
+   ```
+
+The first run publishes nothing: the items already in the feed are marked as
+published, and only later ones are sent. Set `INITIAL_POSTS` to publish the latest
+few straight away.
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TELEGRAM_BOT_TOKEN` | required | Token from @BotFather |
+| `TELEGRAM_CHAT_ID` | required | `@channelname`, or a numeric ID such as `-1001234567890` |
+| `FEED_URL` | required | RSS 2.0, RSS 1.0 or Atom feed |
+| `DATABASE_URL` | required | `postgresql://user:password@host/name`. Alternatively set `PGHOST`, `PGUSER`, `PGPASSWORD` and `PGDATABASE`, as `compose.yaml` does |
+| `MESSAGE_TEMPLATE` | `<b>{title}</b>\n\n{link}` | See below |
+| `POLL_INTERVAL` | `300` | Seconds between checks |
+| `INITIAL_POSTS` | `0` | Latest items to publish on the very first run |
+| `DESCRIPTION_MAX_LENGTH` | `300` | Characters kept of `{description}` |
+| `RETENTION_DAYS` | `90` | How long to remember items that left the feed |
+| `DISABLE_PREVIEW` | `false` | Hide the link preview |
+| `DISABLE_NOTIFICATION` | `false` | Send silently |
+| `TELEGRAM_THREAD_ID` | none | Topic of a forum group |
+| `TELEGRAM_API_URL` | `https://api.telegram.org` | For a self-hosted Bot API server |
+
+### Message template
+
+The template uses [Telegram's HTML](https://core.telegram.org/bots/api#html-style),
+with `\n` for a line break and these placeholders: `{title}`, `{link}`,
+`{description}`, `{author}`, `{date}` (as written in the feed) and `{feed}` (the
+feed's title). Values are converted to plain text and escaped. Blank lines left by
+empty values are collapsed.
+
+```
+MESSAGE_TEMPLATE=<b>{title}</b>\n{description}\n\n<a href="{link}">Read more</a>
+```
+
+If Telegram refuses the HTML, the item is sent as plain text with title and link.
+
+## Several feeds or chats
+
+Run one bot per feed and chat. They can share a database, where each pair of
+`FEED_URL` and `TELEGRAM_CHAT_ID` has its own history. Changing either one starts a
+new history, so it counts as a first run.
+
+A second bot with the same pair stands by and takes over if the first one stops.
+
+## Behaviour worth knowing
+
+- An item is recorded only after Telegram accepts it, so failures never lose news.
+  In exchange, a crash or a lost reply at that exact moment can publish it twice.
+- Items go out in reverse feed order (oldest first), 3 seconds apart to respect
+  Telegram's limits.
+- Unchanged feeds that support `ETag` or `Last-Modified` cost one small request
+  and no database access.
+- The bot exits with an error if the configuration is invalid or Telegram rejects
+  the token or the chat. Other failures are logged and retried.
+- The advisory lock needs a direct connection or a session-mode pooler, not
+  PgBouncer in transaction mode.
+
+## Without Compose
+
+```sh
+docker build -t rss2telegram .
+docker run -d --restart unless-stopped --env-file bot.env rss2telegram
+```
+
+`bot.env` needs `DATABASE_URL` pointing at an existing database whose user may create
+a schema in it. All the tables live in the `rss2telegram` schema.
+
+To build for several architectures:
+
+```sh
+docker buildx build --platform linux/amd64,linux/arm64 -t registry/rss2telegram --push .
+```
+
+## Development
+
+Needs a C17 compiler, make, libcurl 7.85+, libxml2 and libpq. The integration tests
+also need Python 3 and the PostgreSQL server programs.
+
+```sh
+make               # build/rss2telegram
+make test          # unit tests with address and undefined-behaviour sanitizers
+make integration   # the real bot, a temporary PostgreSQL and a fake Telegram
+```
