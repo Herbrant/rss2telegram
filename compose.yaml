@@ -1,7 +1,7 @@
 services:
   bot:
     build: .
-    image: rss2telegram
+    image: ghcr.io/herbrant/rss2telegram:latest
     restart: unless-stopped
     depends_on:
       db:

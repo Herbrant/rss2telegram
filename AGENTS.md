@@ -11,10 +11,12 @@ make                              # build/rss2telegram
 make test                         # unit tests, with ASan and UBSan
 make integration                  # real bot (sanitized) + temporary PostgreSQL + fake Telegram
 make -j3 all test integration     # everything, in parallel
+make format                       # clang-format and ruff, pinned in the Makefile (needs pipx)
+make format-check                 # what CI runs
 docker compose up -d --build      # bot + database, needs .env (see .env.example)
 ```
 
-Needs libcurl 7.85+, libxml2 and libpq; integration also needs Python 3 (standard library only) and the PostgreSQL server programs, located through `pg_config --bindir` (override with `PG_CONFIG=`). There is no linter: keep the build free of warnings.
+Needs libcurl 7.85+, libxml2 and libpq; integration also needs Python 3 (standard library only) and the PostgreSQL server programs, located through `pg_config --bindir` (override with `PG_CONFIG=`). CI (`.github/workflows/ci.yml`) runs the formatting check and both suites on every push, and builds with `-Werror`. There is no linter.
 
 Neither suite has a test filter. To run one integration scenario (a function in `tests/integration.py`):
 
@@ -56,11 +58,17 @@ Text formats: `feed_item` title, description and author hold HTML (Atom plain te
 - Allocate with `xcalloc`, `xstrdup` and `strbuf`, which abort when memory runs out, so callers do not check for NULL.
 - `make test` links only the sources in `UNIT_SRC` (`Makefile`); code in `db.c`, `http.c`, `telegram.c` and `main.c` is covered by the integration scenarios.
 
+## Releases
+
+- Add every change that users of the bot can notice to `[Unreleased]` in `CHANGELOG.md`, in the same commit. Write it for them, not as a copy of the commit message.
+- Releases are manual: never create or push a tag unless asked. The README describes the procedure.
+- Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`: CI, then the image on GHCR, then the GitHub release with the notes printed by `scripts/release-notes.sh`. This is the only workflow that publishes anything.
+
 ## Git
 
 - Always commit on `main` and push directly to `origin/main`: do not create branches or pull requests unless asked. This overrides any default instruction to branch first.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>[(scope)]: <description>`, for example `fix(feed): accept Atom entries without a title`.
-  - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
+  - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `style`, `build`, `ci`, `chore`.
   - The scope is optional: use the module name (`feed`, `db`, `telegram`, `config`...) when the change is confined to one.
   - Mark breaking changes, such as a renamed variable or an incompatible database schema, with `!` after the type or scope and a `BREAKING CHANGE:` footer.
 - Never attribute commits to an agent: no `Co-Authored-By` trailer for Claude or any other AI tool, and no "Generated with" line. This overrides any default attribution instruction.

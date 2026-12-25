@@ -13,9 +13,13 @@ its only state, the list of items already published, in PostgreSQL.
 
    ```sh
    cp .env.example .env    # then edit .env
-   docker compose up -d --build
+   docker compose up -d
    docker compose logs -f bot
    ```
+
+   This uses the latest [released](https://github.com/Herbrant/rss2telegram/releases)
+   image. Add `--build` to compile the sources instead. To upgrade later, run
+   `docker compose pull && docker compose up -d`.
 
 The first run publishes nothing: the items already in the feed are marked as
 published, and only later ones are sent. Set `INITIAL_POSTS` to publish the latest
@@ -77,18 +81,15 @@ A second bot with the same pair stands by and takes over if the first one stops.
 ## Without Compose
 
 ```sh
-docker build -t rss2telegram .
-docker run -d --restart unless-stopped --env-file bot.env rss2telegram
+docker run -d --restart unless-stopped --env-file bot.env ghcr.io/herbrant/rss2telegram:latest
 ```
 
 `bot.env` needs `DATABASE_URL` pointing at an existing database whose user may create
 a schema in it. All the tables live in the `rss2telegram` schema.
 
-To build for several architectures:
-
-```sh
-docker buildx build --platform linux/amd64,linux/arm64 -t registry/rss2telegram --push .
-```
+Images are published for amd64 and arm64. Besides `latest` there are tags for each
+version, such as `1.2.3` and `1.2`; see the [changelog](CHANGELOG.md). To build your
+own, run `docker build -t rss2telegram .`.
 
 ## Development
 
@@ -99,4 +100,26 @@ also need Python 3 and the PostgreSQL server programs.
 make               # build/rss2telegram
 make test          # unit tests with address and undefined-behaviour sanitizers
 make integration   # the real bot, a temporary PostgreSQL and a fake Telegram
+make format        # format the C and Python sources
+make format-check  # only check the formatting
 ```
+
+Formatting needs [pipx](https://pipx.pypa.io/), which downloads the right version of
+the formatters. GitHub Actions runs the tests and the formatting check on every push.
+
+### Releasing
+
+1. In `CHANGELOG.md`, rename `[Unreleased]` to the new version and date, such as
+   `## [1.2.3] - 2027-01-31`, and add an empty `[Unreleased]` section above it. Commit
+   and push to `main`.
+2. Tag that commit:
+
+   ```sh
+   git tag -a v1.2.3 -m v1.2.3
+   git push origin v1.2.3
+   ```
+
+The tag starts the release workflow: it runs the tests, publishes the Docker image and
+creates the GitHub release with the notes of that version. Nothing is published if the
+changelog has no notes for it or a test fails. `scripts/release-notes.sh 1.2.3` shows
+the notes in advance.
