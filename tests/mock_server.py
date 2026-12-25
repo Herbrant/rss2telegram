@@ -3,6 +3,7 @@
 Run it directly (python3 tests/mock_server.py [port]) to try the bot by hand:
 POST /items?title=... adds a news item, GET /sent lists the messages received.
 """
+
 import json
 import sys
 import threading
@@ -15,10 +16,10 @@ from xml.sax.saxutils import escape
 class Mock:
     def __init__(self, host="127.0.0.1", port=0):
         self.lock = threading.Lock()
-        self.items = []       # newest first
-        self.sent = []        # accepted messages, as dicts
-        self.attempts = []    # (time, form) of every sendMessage call
-        self.replies = []     # scripted (status, body) replies, used in order
+        self.items = []  # newest first
+        self.sent = []  # accepted messages, as dicts
+        self.attempts = []  # (time, form) of every sendMessage call
+        self.replies = []  # scripted (status, body) replies, used in order
         self.chat_reply = (200, {"ok": True, "result": {}})
         self.feed_status = []  # status of every feed reply
         mock = self
@@ -95,9 +96,12 @@ class Mock:
             "<item><title>%s</title><guid isPermaLink='false'>%s</guid>"
             "<link>https://example.com/%d</link></item>"
             % (escape(t), escape(t), len(self.items) - i)
-            for i, t in enumerate(self.items))
-        return ("<?xml version='1.0'?><rss version='2.0'><channel><title>Mock</title>%s"
-                "</channel></rss>" % items).encode()
+            for i, t in enumerate(self.items)
+        )
+        return (
+            "<?xml version='1.0'?><rss version='2.0'><channel><title>Mock</title>%s"
+            "</channel></rss>" % items
+        ).encode()
 
 
 if __name__ == "__main__":

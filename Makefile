@@ -3,6 +3,10 @@ CFLAGS   ?= -O2 -g
 PKG_CONFIG ?= pkg-config
 PG_CONFIG  ?= pg_config
 
+# Pinned, because the output of formatters changes between versions.
+CLANG_FORMAT ?= pipx run clang-format==23.1.8
+RUFF         ?= pipx run ruff==0.17.8
+
 WARNINGS := -Wall -Wextra -Wpedantic -Wshadow -Wstrict-prototypes -Wformat=2
 HARDEN   := -fstack-protector-strong -fPIE
 SANITIZE := -fsanitize=address,undefined -fno-omit-frame-pointer
@@ -24,8 +28,9 @@ SRC      := $(wildcard src/*.c)
 HDR      := $(wildcard src/*.h)
 OBJ      := $(SRC:src/%.c=build/%.o)
 UNIT_SRC := tests/test_unit.c src/feed.c src/text.c src/util.c src/config.c
+C_FILES  := $(SRC) $(HDR) $(wildcard tests/*.c)
 
-.PHONY: all test integration clean
+.PHONY: all test integration format format-check clean
 
 all: build/rss2telegram
 
@@ -51,6 +56,16 @@ test: build/test_unit
 # The real program against a temporary PostgreSQL and a fake Telegram.
 integration: build/rss2telegram-asan
 	python3 tests/integration.py ./build/rss2telegram-asan "`$(PG_CONFIG) --bindir`"
+
+# Rewrites the C and Python sources in the project style.
+format:
+	$(CLANG_FORMAT) -i $(C_FILES)
+	$(RUFF) format tests
+
+# Fails if "make format" would change anything.
+format-check:
+	$(CLANG_FORMAT) --dry-run -Werror $(C_FILES)
+	$(RUFF) format --diff tests
 
 clean:
 	rm -rf build

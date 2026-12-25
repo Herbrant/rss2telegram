@@ -59,9 +59,9 @@ static void append_html_node(strbuf *out, const xmlNode *node)
 {
     static const char *const hidden[] = {"script", "style", "template", "noscript", NULL};
     static const char *const inline_tags[] = {
-        "a", "abbr", "b", "bdi", "bdo", "cite", "code", "del", "dfn", "em", "font", "i",
-        "ins", "kbd", "mark", "q", "s", "small", "span", "strike", "strong", "sub", "sup",
-        "tt", "u", "var", "wbr", NULL};
+        "a",      "abbr", "b",   "bdi", "bdo",  "cite", "code", "del",   "dfn",  "em",
+        "font",   "i",    "ins", "kbd", "mark", "q",    "s",    "small", "span", "strike",
+        "strong", "sub",  "sup", "tt",  "u",    "var",  "wbr",  NULL};
 
     if (node->type == XML_TEXT_NODE && node->content)
         append_collapsed(out, (const char *)node->content);
@@ -161,7 +161,10 @@ static size_t placeholder_length(const char *s)
 static bool placeholder_value(const template_vars *vars, const char *name, size_t len,
                               const char **value)
 {
-    const struct { const char *name; const char *value; } known[] = {
+    const struct {
+        const char *name;
+        const char *value;
+    } known[] = {
         {"title", vars->title},   {"link", vars->link}, {"description", vars->description},
         {"author", vars->author}, {"date", vars->date}, {"feed", vars->feed},
     };

@@ -6,7 +6,7 @@
 typedef struct {
     const char *bot_token;
     const char *chat_id;
-    const char *thread_id;    /* NULL when unset */
+    const char *thread_id; /* NULL when unset */
     const char *feed_url;
     const char *database_url; /* "" means libpq's PG* variables */
     char *api_url;            /* no trailing slash */

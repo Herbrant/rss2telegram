@@ -1,0 +1,11 @@
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 100
+BreakBeforeBraces: Linux
+AlignEscapedNewlines: Left
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortFunctionsOnASingleLine: None
+BreakStringLiterals: false
+# Lets the SQL around HASH("id") be laid out as one string.
+Macros:
+  - HASH(expr)="expr"

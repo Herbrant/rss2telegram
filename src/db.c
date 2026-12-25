@@ -65,8 +65,8 @@ void db_close(db *d)
 
 static bool db_connect(db *d)
 {
-    const char *const keys[] = {"connect_timeout", "application_name", "dbname",
-                                "client_encoding", NULL};
+    const char *const keys[] = {"connect_timeout", "application_name", "dbname", "client_encoding",
+                                NULL};
     const char *const values[] = {"5", "rss2telegram", d->cfg->database_url, "UTF8", NULL};
     d->conn = PQconnectdbParams(keys, values, 1);
     if (PQstatus(d->conn) != CONNECTION_OK) {
@@ -84,11 +84,13 @@ static bool db_connect(db *d)
     }
 
     const char *const params[] = {d->cfg->feed_url, d->cfg->chat_id};
-    if (!run(d, "INSERT INTO rss2telegram.feeds (feed_url, chat_id) VALUES ($1, $2) "
-                "ON CONFLICT DO NOTHING", 2, params))
+    if (!run(d,
+             "INSERT INTO rss2telegram.feeds (feed_url, chat_id) VALUES ($1, $2) "
+             "ON CONFLICT DO NOTHING",
+             2, params))
         return false;
-    res = query(d, "SELECT id FROM rss2telegram.feeds WHERE feed_url = $1 AND chat_id = $2",
-                2, params);
+    res = query(d, "SELECT id FROM rss2telegram.feeds WHERE feed_url = $1 AND chat_id = $2", 2,
+                params);
     ok = res && PQntuples(res) == 1;
     if (ok)
         snprintf(d->feed_id, sizeof d->feed_id, "%s", PQgetvalue(res, 0, 0));
@@ -149,13 +151,15 @@ bool db_seed(db *d, const feed *f, long keep)
     const char *const params[] = {d->feed_id, ids, keep_text};
     /* One statement, so a crash cannot leave the feed half initialised. */
     PGresult *res = query(d,
-        "WITH first_run AS ("
-        "  UPDATE rss2telegram.feeds SET initialized_at = now()"
-        "  WHERE id = $1::int AND initialized_at IS NULL RETURNING id) "
-        "INSERT INTO rss2telegram.items (feed_id, item_hash) "
-        "SELECT first_run.id, " HASH("u.id") " "
-        "FROM first_run, unnest($2::text[]) WITH ORDINALITY AS u(id, ord) "
-        "WHERE u.ord > $3::bigint ON CONFLICT DO NOTHING", 3, params);
+                          "WITH first_run AS ("
+                          "  UPDATE rss2telegram.feeds SET initialized_at = now()"
+                          "  WHERE id = $1::int AND initialized_at IS NULL RETURNING id) "
+                          "INSERT INTO rss2telegram.items (feed_id, item_hash) "
+                          "SELECT first_run.id, " HASH("u.id")
+                          " "
+                          "FROM first_run, unnest($2::text[]) WITH ORDINALITY AS u(id, ord) "
+                          "WHERE u.ord > $3::bigint ON CONFLICT DO NOTHING",
+                          3, params);
     free(ids);
     if (!res)
         return false;
@@ -171,10 +175,12 @@ bool db_find_new(db *d, const feed *f, size_t **indexes, size_t *count)
     char *ids = id_array(f);
     const char *const params[] = {d->feed_id, ids};
     PGresult *res = query(d,
-        "SELECT min(u.ord) FROM unnest($2::text[]) WITH ORDINALITY AS u(id, ord) "
-        "WHERE NOT EXISTS (SELECT FROM rss2telegram.items i"
-        "  WHERE i.feed_id = $1::int AND i.item_hash = " HASH("u.id") ") "
-        "GROUP BY u.id ORDER BY 1 DESC", 2, params);
+                          "SELECT min(u.ord) FROM unnest($2::text[]) WITH ORDINALITY AS u(id, ord) "
+                          "WHERE NOT EXISTS (SELECT FROM rss2telegram.items i"
+                          "  WHERE i.feed_id = $1::int AND i.item_hash = " HASH("u.id")
+                          ") "
+                          "GROUP BY u.id ORDER BY 1 DESC",
+                          2, params);
     free(ids);
     if (!res)
         return false;
@@ -190,8 +196,10 @@ bool db_record(db *d, const char *item_id)
 {
     const char *const params[] = {d->feed_id, item_id};
     return run(d,
-        "INSERT INTO rss2telegram.items (feed_id, item_hash) "
-        "VALUES ($1::int, " HASH("$2::text") ") ON CONFLICT DO NOTHING", 2, params);
+               "INSERT INTO rss2telegram.items (feed_id, item_hash) "
+               "VALUES ($1::int, " HASH("$2::text")
+               ") ON CONFLICT DO NOTHING",
+               2, params);
 }
 
 bool db_prune(db *d, const feed *f)
@@ -202,13 +210,17 @@ bool db_prune(db *d, const feed *f)
     const char *const refresh[] = {d->feed_id, ids};
     const char *const expire[] = {d->feed_id, days};
     /* At most one refresh a day per item, to keep writes rare. */
-    bool ok = run(d,
-        "UPDATE rss2telegram.items SET last_seen_at = now() "
-        "WHERE feed_id = $1::int AND last_seen_at < now() - interval '1 day' AND item_hash IN "
-        "(SELECT " HASH("id") " FROM unnest($2::text[]) AS u(id))", 2, refresh) &&
+    bool ok =
         run(d,
-        "DELETE FROM rss2telegram.items WHERE feed_id = $1::int "
-        "AND last_seen_at < now() - make_interval(days => $2::int)", 2, expire);
+            "UPDATE rss2telegram.items SET last_seen_at = now() "
+            "WHERE feed_id = $1::int AND last_seen_at < now() - interval '1 day' AND item_hash IN "
+            "(SELECT " HASH("id")
+            " FROM unnest($2::text[]) AS u(id))",
+            2, refresh) &&
+        run(d,
+            "DELETE FROM rss2telegram.items WHERE feed_id = $1::int "
+            "AND last_seen_at < now() - make_interval(days => $2::int)",
+            2, expire);
     free(ids);
     return ok;
 }

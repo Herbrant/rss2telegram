@@ -29,11 +29,11 @@ static void check_string(int line, const char *what, const char *got, const char
 
 #define CHECK(cond) check(__LINE__, #cond, cond)
 #define CHECK_STR(got, want) check_string(__LINE__, #got, got, want)
-#define CHECK_TAKE(expr, want)                       \
-    do {                                             \
-        char *taken = (expr);                        \
-        check_string(__LINE__, #expr, taken, want);  \
-        free(taken);                                 \
+#define CHECK_TAKE(expr, want)                      \
+    do {                                            \
+        char *taken = (expr);                       \
+        check_string(__LINE__, #expr, taken, want); \
+        free(taken);                                \
     } while (0)
 
 static char *truncated(const char *s, size_t max)
@@ -50,7 +50,8 @@ static void test_text(void)
     CHECK_TAKE(html_to_text("  plain \n\t text "), "plain text");
     CHECK_TAKE(html_to_text("<p>One</p><p>Two<br>Three</p>"), "One Two Three");
     CHECK_TAKE(html_to_text("wo<b>r</b>d"), "word");
-    CHECK_TAKE(html_to_text("&lt;tag&gt; &amp; caff&egrave; &#8364;"), "<tag> & caff\xC3\xA8 \xE2\x82\xAC");
+    CHECK_TAKE(html_to_text("&lt;tag&gt; &amp; caff&egrave; &#8364;"),
+               "<tag> & caff\xC3\xA8 \xE2\x82\xAC");
     CHECK_TAKE(html_to_text("a&nbsp;&nbsp;b"), "a b");
     CHECK_TAKE(html_to_text("x<script>alert(1)</script><style>p{}</style>y"), "xy");
     CHECK_TAKE(html_to_text("<img src='a.png'>"), "");
@@ -154,7 +155,8 @@ static void test_bad_feeds(void)
     /* Repairable mistakes. */
     CHECK(parse_string("<rss><channel><item><title>A &amp; B&nbsp;C & D\x01</title>"
                        "<link>http://e.com/?a=1&b=2</link>"
-                       "<description><![CDATA[x & y]]></description></item></channel></rss>", &f));
+                       "<description><![CDATA[x & y]]></description></item></channel></rss>",
+                       &f));
     CHECK(f.count == 1);
     if (f.count == 1) {
         CHECK_TAKE(html_to_text(f.items[0].title), "A & B C & D");
@@ -178,9 +180,11 @@ static void test_bad_feeds(void)
     feed_free(&f);
 
     /* Entities are never expanded, and unsafe links are dropped. */
-    CHECK(parse_string("<!DOCTYPE rss [<!ENTITY a \"boom\"><!ENTITY x SYSTEM \"file:///etc/passwd\">]>"
-                       "<rss><channel><item><title>T&a;&x;</title><link>javascript:alert(1)</link>"
-                       "</item></channel></rss>", &f));
+    CHECK(parse_string(
+        "<!DOCTYPE rss [<!ENTITY a \"boom\"><!ENTITY x SYSTEM \"file:///etc/passwd\">]>"
+        "<rss><channel><item><title>T&a;&x;</title><link>javascript:alert(1)</link>"
+        "</item></channel></rss>",
+        &f));
     CHECK(f.count == 1);
     if (f.count == 1) {
         CHECK_STR(f.items[0].title, "T");
@@ -191,10 +195,21 @@ static void test_bad_feeds(void)
 
 static bool loads(const char *name, const char *value)
 {
-    static const char *const names[] = {"TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "FEED_URL",
-        "DATABASE_URL", "MESSAGE_TEMPLATE", "POLL_INTERVAL", "DISABLE_PREVIEW", "TELEGRAM_API_URL",
-        "TELEGRAM_THREAD_ID", "INITIAL_POSTS", "DESCRIPTION_MAX_LENGTH", "RETENTION_DAYS",
-        "DISABLE_NOTIFICATION", "PGHOST", "PGSERVICE"};
+    static const char *const names[] = {"TELEGRAM_BOT_TOKEN",
+                                        "TELEGRAM_CHAT_ID",
+                                        "FEED_URL",
+                                        "DATABASE_URL",
+                                        "MESSAGE_TEMPLATE",
+                                        "POLL_INTERVAL",
+                                        "DISABLE_PREVIEW",
+                                        "TELEGRAM_API_URL",
+                                        "TELEGRAM_THREAD_ID",
+                                        "INITIAL_POSTS",
+                                        "DESCRIPTION_MAX_LENGTH",
+                                        "RETENTION_DAYS",
+                                        "DISABLE_NOTIFICATION",
+                                        "PGHOST",
+                                        "PGSERVICE"};
     for (size_t i = 0; i < sizeof names / sizeof *names; i++)
         unsetenv(names[i]);
     setenv("TELEGRAM_BOT_TOKEN", "123:abc_DEF-4", 1);

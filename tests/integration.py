@@ -2,6 +2,7 @@
 
 Usage: python3 tests/integration.py <bot binary> <PostgreSQL bin directory>
 """
+
 import os
 import shutil
 import signal
@@ -29,21 +30,45 @@ class Postgres:
 
     def ctl(self, *args, tool=False):
         command = [os.path.join(PG_BIN, args[0] if tool else "pg_ctl"), "-D", self.dir + "/data"]
-        subprocess.run(command + list(args[1:] if tool else args), check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            command + list(args[1:] if tool else args),
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
 
     def start(self):
-        self.ctl("-w", "-l", self.dir + "/log", "-o",
-                 "-p %d -k %s -c listen_addresses=127.0.0.1 -c fsync=off" % (self.port, self.dir),
-                 "start")
+        self.ctl(
+            "-w",
+            "-l",
+            self.dir + "/log",
+            "-o",
+            "-p %d -k %s -c listen_addresses=127.0.0.1 -c fsync=off" % (self.port, self.dir),
+            "start",
+        )
 
     def stop(self):
         self.ctl("-w", "-m", "immediate", "stop")
 
     def sql(self, statement, db="postgres"):
-        return subprocess.run([os.path.join(PG_BIN, "psql"), "-h", self.dir, "-p", str(self.port),
-                               "-U", "bot", "-d", db, "-Atqc", statement],
-                              check=True, capture_output=True, text=True).stdout.strip()
+        return subprocess.run(
+            [
+                os.path.join(PG_BIN, "psql"),
+                "-h",
+                self.dir,
+                "-p",
+                str(self.port),
+                "-U",
+                "bot",
+                "-d",
+                db,
+                "-Atqc",
+                statement,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
 
     def destroy(self):
         try:
@@ -56,10 +81,15 @@ class Bot:
     def __init__(self, mock, database, **env):
         self.log = tempfile.TemporaryFile("w+")
         full = {k: v for k, v in os.environ.items() if not k.startswith("PG")}
-        full.update(TELEGRAM_BOT_TOKEN=TOKEN, TELEGRAM_CHAT_ID="@news", POLL_INTERVAL="1",
-                    MESSAGE_TEMPLATE="{title}\\n{link}", DATABASE_URL=database,
-                    FEED_URL="http://127.0.0.1:%d/rss" % mock.port,
-                    TELEGRAM_API_URL="http://127.0.0.1:%d/" % mock.port)
+        full.update(
+            TELEGRAM_BOT_TOKEN=TOKEN,
+            TELEGRAM_CHAT_ID="@news",
+            POLL_INTERVAL="1",
+            MESSAGE_TEMPLATE="{title}\\n{link}",
+            DATABASE_URL=database,
+            FEED_URL="http://127.0.0.1:%d/rss" % mock.port,
+            TELEGRAM_API_URL="http://127.0.0.1:%d/" % mock.port,
+        )
         full.update(env)
         self.process = subprocess.Popen([BOT], env=full, stderr=self.log)
 
@@ -140,19 +170,29 @@ def initial_posts(s):
 
 def message_fields(s):
     s.mock.add("a & <b>")
-    s.bot(INITIAL_POSTS="1", MESSAGE_TEMPLATE="<b>{title}</b>\\n{description}\\n{feed}",
-          DISABLE_PREVIEW="true", DISABLE_NOTIFICATION="1", TELEGRAM_THREAD_ID="7")
+    s.bot(
+        INITIAL_POSTS="1",
+        MESSAGE_TEMPLATE="<b>{title}</b>\\n{description}\\n{feed}",
+        DISABLE_PREVIEW="true",
+        DISABLE_NOTIFICATION="1",
+        TELEGRAM_THREAD_ID="7",
+    )
     wait_for(lambda: s.mock.sent, "a message")
     assert s.mock.sent[0] == {
-        "chat_id": "@news", "parse_mode": "HTML", "message_thread_id": "7",
-        "text": "<b>a &amp;</b>\n\nMock", "disable_notification": "true",
-        "link_preview_options": '{"is_disabled":true}'}, s.mock.sent[0]
+        "chat_id": "@news",
+        "parse_mode": "HTML",
+        "message_thread_id": "7",
+        "text": "<b>a &amp;</b>\n\nMock",
+        "disable_notification": "true",
+        "link_preview_options": '{"is_disabled":true}',
+    }, s.mock.sent[0]
 
 
 def rate_limit(s):
     s.ready_bot()
-    s.mock.replies = [(429, {"ok": False, "description": "Too Many Requests",
-                             "parameters": {"retry_after": 2}})]
+    s.mock.replies = [
+        (429, {"ok": False, "description": "Too Many Requests", "parameters": {"retry_after": 2}})
+    ]
     s.mock.add("a")
     wait_for(lambda: s.mock.sent, "a message")
     assert s.mock.attempts[1][0] - s.mock.attempts[0][0] >= 1.9
@@ -172,8 +212,11 @@ def bad_html_falls_back_to_plain_text(s):
 def failures_lose_nothing(s):
     s.ready_bot()
     # First item accepted, second refused: the cycle stops and later resumes.
-    s.mock.replies = [(200, {"ok": True}), (502, {"ok": False}),
-                      (403, {"ok": False, "description": "Forbidden: bot was kicked"})]
+    s.mock.replies = [
+        (200, {"ok": True}),
+        (502, {"ok": False}),
+        (403, {"ok": False, "description": "Forbidden: bot was kicked"}),
+    ]
     s.mock.add("a", "b", "c")
     wait_for(lambda: len(s.mock.sent) == 3, "three messages", 40)
     settle(s.mock, 3)
@@ -228,7 +271,8 @@ def failed_write_is_retried_before_sending_more(s):
         "CREATE SEQUENCE tries; CREATE FUNCTION fail() RETURNS trigger LANGUAGE plpgsql AS "
         "$$BEGIN IF nextval('tries') = 1 THEN RAISE 'disk full'; END IF; RETURN NEW; END$$;"
         "CREATE TRIGGER t BEFORE INSERT ON rss2telegram.items FOR EACH ROW EXECUTE FUNCTION fail()",
-        s.name)
+        s.name,
+    )
     s.mock.add("a", "b")
     wait_for(lambda: len(s.mock.sent) >= 2, "two messages")
     settle(s.mock, 3)
@@ -239,14 +283,19 @@ def failed_write_is_retried_before_sending_more(s):
 def retention(s):
     s.mock.add("listed")
     s.ready_bot(RETENTION_DAYS="30")
-    s.postgres.sql("INSERT INTO rss2telegram.items SELECT id, 'gone' FROM rss2telegram.feeds;"
-                   "UPDATE rss2telegram.items SET last_seen_at = now() - interval '40 days'", s.name)
+    s.postgres.sql(
+        "INSERT INTO rss2telegram.items SELECT id, 'gone' FROM rss2telegram.feeds;"
+        "UPDATE rss2telegram.items SET last_seen_at = now() - interval '40 days'",
+        s.name,
+    )
     s.mock.add("a")
     wait_for(lambda: s.mock.sent, "a message")
     settle(s.mock, 3)
     assert s.mock.titles() == ["a"], s.mock.titles()
-    rows = s.postgres.sql("SELECT count(*), min(last_seen_at) > now() - interval '1 hour' "
-                          "FROM rss2telegram.items", s.name)
+    rows = s.postgres.sql(
+        "SELECT count(*), min(last_seen_at) > now() - interval '1 hour' FROM rss2telegram.items",
+        s.name,
+    )
     assert rows == "2|t", rows
 
 
@@ -268,18 +317,29 @@ def wrong_token_exits(s):
 def secrets_stay_out_of_the_log(s):
     bot = s.bot(DATABASE_URL="postgres//bot:hunter2@h/d")
     assert bot.process.wait(timeout=10) == 1
-    unreachable = s.bot(DATABASE_URL="postgresql://bot:hunter2@127.0.0.1:1/d",
-                        TELEGRAM_API_URL="http://127.0.0.1:1")
+    unreachable = s.bot(
+        DATABASE_URL="postgresql://bot:hunter2@127.0.0.1:1/d", TELEGRAM_API_URL="http://127.0.0.1:1"
+    )
     wait_for(lambda: "Trying the database again" in unreachable.output(), "a retry")
     for log in (bot.output(), unreachable.output()):
         assert "hunter2" not in log and "SECRET" not in log, log
 
 
 SCENARIOS = [
-    first_run_is_silent_then_new_items_once, initial_posts, message_fields, rate_limit,
-    bad_html_falls_back_to_plain_text, failures_lose_nothing, second_copy_stands_by,
-    concurrent_first_start, database_outage, failed_write_is_retried_before_sending_more,
-    retention, stops_quickly_while_waiting, wrong_token_exits, secrets_stay_out_of_the_log,
+    first_run_is_silent_then_new_items_once,
+    initial_posts,
+    message_fields,
+    rate_limit,
+    bad_html_falls_back_to_plain_text,
+    failures_lose_nothing,
+    second_copy_stands_by,
+    concurrent_first_start,
+    database_outage,
+    failed_write_is_retried_before_sending_more,
+    retention,
+    stops_quickly_while_waiting,
+    wrong_token_exits,
+    secrets_stay_out_of_the_log,
 ]
 
 
@@ -313,14 +373,23 @@ def main():
     try:
         with ThreadPoolExecutor(max_workers=5) as pool:
             running = {
-                pool.submit(run_scenario, private if scenario is database_outage else shared,
-                            number, scenario): scenario.__name__
-                for number, scenario in enumerate(SCENARIOS)}
+                pool.submit(
+                    run_scenario,
+                    private if scenario is database_outage else shared,
+                    number,
+                    scenario,
+                ): scenario.__name__
+                for number, scenario in enumerate(SCENARIOS)
+            }
             for future in as_completed(running):
                 report = future.result()
                 failed += report is not None
-                print("ok    " if report is None else "FAILED", running[future], report or "",
-                      flush=True)
+                print(
+                    "ok    " if report is None else "FAILED",
+                    running[future],
+                    report or "",
+                    flush=True,
+                )
     finally:
         shared.destroy()
         private.destroy()

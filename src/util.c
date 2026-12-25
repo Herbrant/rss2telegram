@@ -104,13 +104,13 @@ static void log_line(const char *level, const char *fmt, va_list args)
     fprintf(stderr, "%s %-5s %s\n", when, level, message);
 }
 
-#define DEFINE_LOG(name, level)            \
-    void name(const char *fmt, ...)        \
-    {                                      \
-        va_list args;                      \
-        va_start(args, fmt);               \
-        log_line(level, fmt, args);        \
-        va_end(args);                      \
+#define DEFINE_LOG(name, level)     \
+    void name(const char *fmt, ...) \
+    {                               \
+        va_list args;               \
+        va_start(args, fmt);        \
+        log_line(level, fmt, args); \
+        va_end(args);               \
     }
 
 DEFINE_LOG(log_info, "INFO")
@@ -159,8 +159,7 @@ bool stop_sleep(long seconds)
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    int64_t deadline = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 +
-                       (int64_t)seconds * 1000;
+    int64_t deadline = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + (int64_t)seconds * 1000;
     while (!stop_requested()) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         int64_t left = deadline - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);

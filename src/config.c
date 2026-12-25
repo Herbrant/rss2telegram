@@ -94,8 +94,8 @@ static void check_url(const char *name, const char *url, bool *ok)
     if (!url)
         return;
     if (!is_http_url(url) || strlen(url) > URL_MAX_LENGTH) {
-        log_error("%s must be an http:// or https:// URL of at most %d characters",
-                  name, URL_MAX_LENGTH);
+        log_error("%s must be an http:// or https:// URL of at most %d characters", name,
+                  URL_MAX_LENGTH);
         *ok = false;
     }
 }
@@ -152,7 +152,8 @@ bool config_load(config *cfg)
     char unknown[64];
     if (!template_check(cfg->template, unknown, sizeof unknown)) {
         log_error("MESSAGE_TEMPLATE has an unknown placeholder {%s}; use {title}, {link}, "
-                  "{description}, {author}, {date} or {feed}", unknown);
+                  "{description}, {author}, {date} or {feed}",
+                  unknown);
         ok = false;
     }
 

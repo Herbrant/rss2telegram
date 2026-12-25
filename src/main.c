@@ -49,8 +49,7 @@ static bool publish(app *a, const feed *f)
     for (size_t i = 0; ok && i < count; i++) {
         const feed_item *item = &f->items[indexes[i]];
         ok = (i == 0 || stop_sleep(SECONDS_BETWEEN_MESSAGES)) &&
-             telegram_send(a->curl, &a->cfg, f->title, item) != SEND_FAILED &&
-             record(a, item->id);
+             telegram_send(a->curl, &a->cfg, f->title, item) != SEND_FAILED && record(a, item->id);
     }
     free(indexes);
     return ok && db_prune(&a->db, f);
@@ -72,8 +71,9 @@ static bool handle_feed(app *a, const http_response *res)
     a->standby = false;
 
     feed f;
-    bool ok = feed_parse(res->body.data ? res->body.data : "", res->body.len, a->cfg.feed_url, &f) &&
-              publish(a, &f);
+    bool ok =
+        feed_parse(res->body.data ? res->body.data : "", res->body.len, a->cfg.feed_url, &f) &&
+        publish(a, &f);
     feed_free(&f);
     return ok;
 }
