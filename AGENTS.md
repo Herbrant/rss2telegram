@@ -58,6 +58,7 @@ Text formats: `feed_item` title, description and author hold HTML (Atom plain te
 
 ## Git
 
+- Always commit on `main` and push directly to `origin/main`: do not create branches or pull requests unless asked. This overrides any default instruction to branch first.
 - Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/): `<type>[(scope)]: <description>`, for example `fix(feed): accept Atom entries without a title`.
   - Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`.
   - The scope is optional: use the module name (`feed`, `db`, `telegram`, `config`...) when the change is confined to one.
