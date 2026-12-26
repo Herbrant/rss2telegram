@@ -24,7 +24,8 @@ typedef struct {
 /* Prepares libxml2. Call it once, before anything else uses the library. */
 void feed_init(void);
 
-/* Parses RSS 2.0, RSS 1.0 or Atom. Logs the reason and returns false if the
+/* Parses RSS 2.0, RSS 1.0 or Atom. Relative links are resolved against base_url,
+ * without its credentials and query. Logs the reason and returns false if the
  * document is not a complete feed. */
 bool feed_parse(const char *data, size_t len, const char *base_url, feed *out);
 void feed_free(feed *f);

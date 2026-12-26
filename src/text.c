@@ -77,15 +77,36 @@ static void append_html_node(strbuf *out, const xmlNode *node)
         append_collapsed(out, " ");
 }
 
+/* Some versions of libxml2 drop the text that follows a '<' that opens no tag, as
+ * in "I <3 you". HTML5 takes it as text. */
+static char *escape_stray_lt(const char *html)
+{
+    strbuf out = {0};
+    for (; *html; html++) {
+        unsigned char next = (unsigned char)html[1];
+        bool letter = (next | 0x20) >= 'a' && (next | 0x20) <= 'z';
+        if (*html == '<' && !letter && next != '/' && next != '!' && next != '?')
+            sb_puts(&out, "&lt;");
+        else
+            sb_putc(&out, *html);
+    }
+    return sb_take(&out);
+}
+
 char *html_to_text(const char *html)
 {
     strbuf out = {0};
     if (html && !strpbrk(html, "<&")) {
         append_collapsed(&out, html);
-    } else if (html && strlen(html) <= INT_MAX) {
-        htmlDocPtr doc = htmlReadMemory(html, (int)strlen(html), NULL, "UTF-8",
-                                        HTML_PARSE_RECOVER | HTML_PARSE_NOERROR |
-                                            HTML_PARSE_NOWARNING | HTML_PARSE_NONET);
+    } else if (html) {
+        char *source = escape_stray_lt(html);
+        size_t len = strlen(source);
+        htmlDocPtr doc = NULL;
+        if (len <= INT_MAX)
+            doc = htmlReadMemory(source, (int)len, NULL, "UTF-8",
+                                 HTML_PARSE_RECOVER | HTML_PARSE_NOERROR | HTML_PARSE_NOWARNING |
+                                     HTML_PARSE_NONET);
+        free(source);
         if (doc) {
             const xmlNode *root = xmlDocGetRootElement(doc);
             if (root)
@@ -133,6 +154,30 @@ void truncate_text(char **s, size_t max_chars)
     sb_puts(&out, "\xE2\x80\xA6");
     free(*s);
     *s = sb_take(&out);
+}
+
+size_t message_length(const char *html)
+{
+    size_t length = 0;
+    while (*html) {
+        size_t skip = 0;
+        if (*html == '<') {
+            skip = strcspn(html, ">");
+            html += skip + (html[skip] == '>');
+            continue;
+        }
+        if (*html == '&') {
+            skip = 1 + strspn(html + 1,
+                              "#abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789");
+            if (html[skip] != ';')
+                skip = 0;
+        }
+        /* Characters of four bytes take two units. */
+        if (utf8_start(*html))
+            length += (unsigned char)*html >= 0xF0 ? 2 : 1;
+        html += skip + 1;
+    }
+    return length;
 }
 
 char *template_unescape(const char *s)

@@ -11,6 +11,9 @@
 
 /* Telegram allows about 20 messages per minute in the same group. */
 #define SECONDS_BETWEEN_MESSAGES 3
+/* A 304 does not refresh the history (see db_prune), so an unchanged feed is
+ * downloaded anyway after this time. */
+#define FULL_CYCLE_MS (12 * 3600 * INT64_C(1000))
 
 typedef struct {
     config cfg;
@@ -18,6 +21,7 @@ typedef struct {
     CURL *curl;
     char *etag; /* validators of the last feed version handled completely */
     char *last_modified;
+    int64_t completed_at; /* when the validators were stored */
     bool standby;
 } app;
 
@@ -81,7 +85,10 @@ static bool handle_feed(app *a, const http_response *res)
 static void poll_feed(app *a)
 {
     http_response res;
-    if (http_get(a->curl, a->cfg.feed_url, a->etag, a->last_modified, &res) && res.status != 304) {
+    bool fresh = monotonic_ms() - a->completed_at < FULL_CYCLE_MS;
+    if (http_get(a->curl, a->cfg.feed_url, fresh ? a->etag : NULL, fresh ? a->last_modified : NULL,
+                 &res) &&
+        res.status != 304) {
         if (res.status != 200) {
             log_warn("The feed server replied %ld", res.status);
         } else if (handle_feed(a, &res)) {
@@ -91,6 +98,7 @@ static void poll_feed(app *a)
             a->etag = res.etag;
             a->last_modified = res.last_modified;
             res.etag = res.last_modified = NULL;
+            a->completed_at = monotonic_ms();
         }
     }
     http_response_free(&res);

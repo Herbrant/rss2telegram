@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #if defined(__GNUC__)
 #define PRINTF_LIKE(fmt, args) __attribute__((format(printf, fmt, args)))
@@ -33,6 +34,9 @@ char *xstrdup(const char *s);
 void log_info(const char *fmt, ...) PRINTF_LIKE(1, 2);
 void log_warn(const char *fmt, ...) PRINTF_LIKE(1, 2);
 void log_error(const char *fmt, ...) PRINTF_LIKE(1, 2);
+
+/* Milliseconds from an arbitrary start, unaffected by clock changes. */
+int64_t monotonic_ms(void);
 
 /* SIGTERM and SIGINT request a stop; sleeps and transfers then end early. */
 bool stop_init(void);

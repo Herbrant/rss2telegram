@@ -29,6 +29,9 @@ char *html_to_text(const char *html);
  * ellipsis, preferably at a word boundary. */
 void truncate_text(char **s, size_t max_chars);
 
+/* Length of a message as Telegram counts it: UTF-16 units, without the markup. */
+size_t message_length(const char *html);
+
 /* Decodes \n, \t and \\ so templates fit in one-line environment variables. */
 char *template_unescape(const char *s);
 /* Returns false and stores the name of the first unknown {placeholder}. */

@@ -99,6 +99,26 @@ static void check_url(const char *name, const char *url, bool *ok)
     }
 }
 
+/* A password with an unescaped '@' or '/' still parses, but its end becomes part
+ * of the host or of the port, which libpq quotes in its error messages. */
+static bool plausible_server(const PQconninfoOption *options)
+{
+    for (const PQconninfoOption *o = options; o->keyword; o++) {
+        if (!o->val)
+            continue;
+        if (!strcmp(o->keyword, "port") && strspn(o->val, "0123456789,") != strlen(o->val))
+            return false;
+        if (strcmp(o->keyword, "host") != 0)
+            continue;
+        /* A list; a leading '@' is an abstract Unix socket. */
+        for (const char *p = o->val; (p = strchr(p, '@')); p++) {
+            if (p != o->val && p[-1] != ',')
+                return false;
+        }
+    }
+    return true;
+}
+
 bool config_load_database(config *cfg)
 {
     cfg->database_url = env("DATABASE_URL");
@@ -112,12 +132,13 @@ bool config_load_database(config *cfg)
     }
     /* libpq's message would quote the URL, and the password with it. */
     PQconninfoOption *options = PQconninfoParse(cfg->database_url, NULL);
-    if (!options) {
+    bool valid = options && plausible_server(options);
+    PQconninfoFree(options);
+    if (!valid) {
         log_error("DATABASE_URL is not valid; expected postgresql://user:password@host/name "
                   "with special characters percent-encoded");
         return false;
     }
-    PQconninfoFree(options);
     return true;
 }
 

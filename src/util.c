@@ -168,14 +168,18 @@ bool stop_requested(void)
     return stop_flag != 0;
 }
 
-bool stop_sleep(long seconds)
+int64_t monotonic_ms(void)
 {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
-    int64_t deadline = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000 + (int64_t)seconds * 1000;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+bool stop_sleep(long seconds)
+{
+    int64_t deadline = monotonic_ms() + (int64_t)seconds * 1000;
     while (!stop_requested()) {
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        int64_t left = deadline - ((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000);
+        int64_t left = deadline - monotonic_ms();
         if (left <= 0)
             return true;
         struct pollfd pfd = {.fd = stop_pipe[0], .events = POLLIN};

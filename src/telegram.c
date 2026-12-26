@@ -7,7 +7,9 @@
 #include "text.h"
 #include "util.h"
 
+#define MESSAGE_MAX_LENGTH 4096
 #define TITLE_MAX_CHARS 512
+#define FIELD_MAX_CHARS 256 /* author, date and feed; some list thousands of authors */
 #define DEFAULT_RETRY_AFTER 5
 #define MAX_RETRY_AFTER 86400 /* a longer wait can only be a broken reply */
 
@@ -105,6 +107,13 @@ static char *build_form(const config *cfg, const char *text, bool html)
     return sb_take(&form);
 }
 
+/* No later attempt can succeed, unlike with the other refusals. */
+static bool is_empty_text(const http_response *res)
+{
+    const char *body = res->body.data ? res->body.data : "";
+    return strstr(body, "ext is empty") || strstr(body, "ext must be non-empty");
+}
+
 static send_result send_message(CURL *curl, const config *cfg, const char *html, const char *plain)
 {
     bool use_html = true;
@@ -118,6 +127,7 @@ static send_result send_message(CURL *curl, const config *cfg, const char *html,
         long retry_after = json_number(&res, "\"retry_after\":", DEFAULT_RETRY_AFTER);
         if (status != 200 && status != 429 && replied)
             log_refusal(&res);
+        bool empty = status == 400 && is_empty_text(&res);
         http_response_free(&res);
 
         if (status == 200)
@@ -133,7 +143,7 @@ static send_result send_message(CURL *curl, const config *cfg, const char *html,
             log_warn("Trying again as plain text; check the HTML in MESSAGE_TEMPLATE");
             use_html = false;
         } else {
-            return SEND_FAILED;
+            return empty ? SEND_EMPTY : SEND_FAILED;
         }
     }
     return SEND_FAILED;
@@ -146,6 +156,7 @@ send_result telegram_send(CURL *curl, const config *cfg, const char *feed_title,
     char *description = html_to_text(item->description);
     char *author = html_to_text(item->author);
     char *feed_name = html_to_text(feed_title);
+    char *date = xstrdup(item->date ? item->date : "");
     if (!*title) { /* RSS allows items with only a description */
         free(title);
         title = xstrdup(description);
@@ -153,18 +164,28 @@ send_result telegram_send(CURL *curl, const config *cfg, const char *feed_title,
     }
     truncate_text(&title, TITLE_MAX_CHARS);
     truncate_text(&description, (size_t)cfg->description_max);
+    truncate_text(&author, FIELD_MAX_CHARS);
+    truncate_text(&feed_name, FIELD_MAX_CHARS);
+    truncate_text(&date, FIELD_MAX_CHARS);
 
     send_result result = SEND_EMPTY;
     if (*title || item->link) {
-        const template_vars vars = {
+        template_vars vars = {
             .title = title,
             .link = item->link,
             .description = description,
             .author = author,
-            .date = item->date,
+            .date = date,
             .feed = feed_name,
         };
         char *html = template_render(cfg->template, &vars);
+        for (long max = cfg->description_max / 2;
+             max && *description && message_length(html) > MESSAGE_MAX_LENGTH; max /= 2) {
+            truncate_text(&description, (size_t)max);
+            vars.description = description;
+            free(html);
+            html = template_render(cfg->template, &vars);
+        }
         strbuf plain = {0};
         sb_puts(&plain, title);
         if (item->link) {
@@ -184,6 +205,7 @@ send_result telegram_send(CURL *curl, const config *cfg, const char *feed_title,
     free(title);
     free(description);
     free(author);
+    free(date);
     free(feed_name);
     return result;
 }

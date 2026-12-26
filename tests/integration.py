@@ -171,6 +171,14 @@ def initial_posts(s):
     assert s.mock.titles() == ["c", "d"], s.mock.titles()
 
 
+def initial_posts_with_a_repeated_item(s):
+    s.mock.add("a", "b", "a")
+    s.bot(INITIAL_POSTS="1")
+    wait_for(lambda: s.mock.sent, "a message")
+    settle(s.mock, 3)
+    assert s.mock.titles() == ["a"], s.mock.titles()
+
+
 def message_fields(s):
     s.mock.add("a & <b>")
     s.bot(
@@ -210,6 +218,51 @@ def bad_html_falls_back_to_plain_text(s):
     wait_for(lambda: s.mock.sent, "a message")
     assert s.mock.sent[0]["text"] == "a & b\n\nhttps://example.com/1", s.mock.sent[0]
     assert "parse_mode" not in s.mock.sent[0]
+
+
+def long_message_keeps_the_template(s):
+    s.mock.description = "\U0001f600 & " * 1000
+    s.mock.add("a")
+    bot = s.bot(
+        INITIAL_POSTS="1", DESCRIPTION_MAX_LENGTH="3000", MESSAGE_TEMPLATE="{description}" * 2
+    )
+    wait_for(lambda: s.mock.sent, "a message")
+    message = s.mock.sent[0]
+    assert message.get("parse_mode") == "HTML"
+    length = len(message["text"].replace("&amp;", "&").encode("utf-16-le")) // 2
+    assert 1000 < length <= 4096, length
+    assert "ERROR" not in bot.output(), bot.output()
+
+
+def unsendable_item_does_not_block_the_others(s):
+    bot = s.ready_bot()
+    refusal = (400, {"ok": False, "description": "Bad Request: message text is empty"})
+    s.mock.replies = [refusal, refusal]
+    s.mock.add("invisible", "a")
+    wait_for(lambda: s.mock.sent, "a message")
+    settle(s.mock, 3)
+    assert s.mock.titles() == ["a"], s.mock.titles()
+    assert len(s.mock.attempts) == 3, "tried again"
+    assert "Skipped an item" in bot.output(), bot.output()
+
+
+def message_in_flight_is_recorded_when_stopping(s):
+    s.ready_bot()
+    s.mock.send_delay = 0.5
+    s.mock.add("a")
+    wait_for(lambda: s.mock.sent, "a message")
+    s.stop_all()  # before Telegram replies
+    s.bot()
+    settle(s.mock, 3)
+    assert s.mock.titles() == ["a"], s.mock.titles()
+
+
+def stops_quickly_if_telegram_does_not_reply(s):
+    s.ready_bot()
+    s.mock.send_delay = 8
+    s.mock.add("a")
+    wait_for(lambda: s.mock.sent, "a message")
+    s.stop_all()  # checks the time and the exit code
 
 
 def failures_lose_nothing(s):
@@ -341,11 +394,13 @@ def wrong_token_exits(s):
 def secrets_stay_out_of_the_log(s):
     bot = s.bot(DATABASE_URL="postgres//bot:hunter2@h/d")
     assert bot.process.wait(timeout=10) == 1
+    unescaped = s.bot(DATABASE_URL="postgresql://bot:x@hunter2@127.0.0.1:1/d")
+    assert unescaped.process.wait(timeout=10) == 1
     unreachable = s.bot(
         DATABASE_URL="postgresql://bot:hunter2@127.0.0.1:1/d", TELEGRAM_API_URL="http://127.0.0.1:1"
     )
     wait_for(lambda: "Trying the database again" in unreachable.output(), "a retry")
-    for log in (bot.output(), unreachable.output()):
+    for log in (bot.output(), unescaped.output(), unreachable.output()):
         assert "hunter2" not in log and "SECRET" not in log, log
 
 
@@ -505,9 +560,14 @@ def import_reports_failures(s):
 SCENARIOS = [
     first_run_is_silent_then_new_items_once,
     initial_posts,
+    initial_posts_with_a_repeated_item,
     message_fields,
+    long_message_keeps_the_template,
     rate_limit,
     bad_html_falls_back_to_plain_text,
+    unsendable_item_does_not_block_the_others,
+    message_in_flight_is_recorded_when_stopping,
+    stops_quickly_if_telegram_does_not_reply,
     failures_lose_nothing,
     second_copy_stands_by,
     concurrent_first_start,

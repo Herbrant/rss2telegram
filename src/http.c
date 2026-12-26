@@ -4,6 +4,12 @@
 
 #define USER_AGENT "rss2telegram/1.0"
 #define MAX_BODY_SIZE (16u * 1024 * 1024)
+#define POST_GRACE_MS 1500 /* curl may notice its end one second late */
+
+typedef struct {
+    int64_t grace;      /* milliseconds left to the transfer after a stop request */
+    int64_t stopped_at; /* 0 until the stop request is noticed */
+} progress;
 
 static size_t on_body(char *data, size_t size, size_t count, void *userdata)
 {
@@ -20,8 +26,13 @@ static size_t on_body(char *data, size_t size, size_t count, void *userdata)
 static int on_progress(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t ultotal,
                        curl_off_t ulnow)
 {
-    (void)userdata, (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
-    return stop_requested();
+    (void)dltotal, (void)dlnow, (void)ultotal, (void)ulnow;
+    progress *p = userdata;
+    if (!stop_requested())
+        return 0;
+    if (!p->stopped_at)
+        p->stopped_at = monotonic_ms();
+    return monotonic_ms() - p->stopped_at >= p->grace;
 }
 
 static char *copy_header(CURL *curl, const char *name)
@@ -32,8 +43,10 @@ static char *copy_header(CURL *curl, const char *name)
     return xstrdup(header->value);
 }
 
-static bool perform(CURL *curl, const char *url, struct curl_slist *headers, http_response *res)
+static bool perform(CURL *curl, const char *url, struct curl_slist *headers, int64_t grace,
+                    http_response *res)
 {
+    progress state = {.grace = grace};
     char error[CURL_ERROR_SIZE] = "";
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
@@ -48,6 +61,7 @@ static bool perform(CURL *curl, const char *url, struct curl_slist *headers, htt
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &res->body);
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, on_progress);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &state);
 
     CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_OK) {
@@ -84,7 +98,7 @@ bool http_get(CURL *curl, const char *url, const char *etag, const char *last_mo
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
     curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    bool ok = perform(curl, url, headers, res);
+    bool ok = perform(curl, url, headers, 0, res);
     curl_slist_free_all(headers);
     return ok;
 }
@@ -93,7 +107,7 @@ bool http_post(CURL *curl, const char *url, const char *form, http_response *res
 {
     *res = (http_response){0};
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, form);
-    return perform(curl, url, NULL, res);
+    return perform(curl, url, NULL, POST_GRACE_MS, res);
 }
 
 void http_response_free(http_response *res)

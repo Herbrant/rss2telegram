@@ -31,6 +31,12 @@ static const char schema_sql[] =
     "  PRIMARY KEY (feed_id, item_hash));"
     "COMMIT";
 
+/* Lets the server notice within a minute that this host is gone, and release the
+ * lock; its defaults take hours. */
+static const char keepalive_sql[] = "SET tcp_keepalives_idle = 30;"
+                                    "SET tcp_keepalives_interval = 10;"
+                                    "SET tcp_keepalives_count = 3";
+
 static void ignore_notice(void *arg, const char *message)
 {
     (void)arg, (void)message;
@@ -65,15 +71,21 @@ void db_close(db *d)
 
 static bool db_connect(db *d)
 {
-    const char *const keys[] = {"connect_timeout", "application_name", "dbname", "client_encoding",
-                                NULL};
-    const char *const values[] = {"5", "rss2telegram", d->cfg->database_url, "UTF8", NULL};
+    /* DATABASE_URL overrides what comes before "dbname". The timeouts detect a
+     * server that disappeared, instead of waiting for it for many minutes. */
+    const char *const keys[] = {"connect_timeout",  "keepalives_idle",  "keepalives_interval",
+                                "keepalives_count", "tcp_user_timeout", "application_name",
+                                "dbname",           "client_encoding",  NULL};
+    const char *const values[] = {
+        "5", "30", "10", "3", "30000", "rss2telegram", d->cfg->database_url, "UTF8", NULL};
     d->conn = PQconnectdbParams(keys, values, 1);
     if (PQstatus(d->conn) != CONNECTION_OK) {
         log_error("Cannot connect to the database: %s", PQerrorMessage(d->conn));
         return false;
     }
     PQsetNoticeProcessor(d->conn, ignore_notice, NULL);
+
+    PQclear(PQexec(d->conn, keepalive_sql)); /* useful, but not essential */
 
     PGresult *res = PQexec(d->conn, schema_sql);
     bool ok = PQresultStatus(res) == PGRES_COMMAND_OK;
@@ -158,7 +170,8 @@ bool db_seed(db *d, const feed *f, long keep)
                           "SELECT first_run.id, " HASH("u.id")
                           " "
                           "FROM first_run, unnest($2::text[]) WITH ORDINALITY AS u(id, ord) "
-                          "WHERE u.ord > $3::bigint ON CONFLICT DO NOTHING",
+                          "GROUP BY first_run.id, u.id HAVING min(u.ord) > $3::bigint "
+                          "ON CONFLICT DO NOTHING",
                           3, params);
     free(ids);
     if (!res)
@@ -209,11 +222,13 @@ bool db_prune(db *d, const feed *f)
     char *ids = id_array(f);
     const char *const refresh[] = {d->feed_id, ids};
     const char *const expire[] = {d->feed_id, days};
-    /* At most one refresh a day per item, to keep writes rare. */
+    /* At most one refresh every 6 hours per item, to keep writes rare. main.c has
+     * a complete cycle at least every 12: together, less than the minimum
+     * retention of one day. */
     bool ok =
         run(d,
             "UPDATE rss2telegram.items SET last_seen_at = now() "
-            "WHERE feed_id = $1::int AND last_seen_at < now() - interval '1 day' AND item_hash IN "
+            "WHERE feed_id = $1::int AND last_seen_at < now() - interval '6 hours' AND item_hash IN "
             "(SELECT " HASH("id")
             " FROM unnest($2::text[]) AS u(id))",
             2, refresh) &&

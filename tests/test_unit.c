@@ -56,6 +56,9 @@ static void test_text(void)
     CHECK_TAKE(html_to_text("x<script>alert(1)</script><style>p{}</style>y"), "xy");
     CHECK_TAKE(html_to_text("<img src='a.png'>"), "");
     CHECK_TAKE(html_to_text("AT&T"), "AT&T");
+    CHECK_TAKE(html_to_text("I <3 you all"), "I <3 you all");
+    CHECK_TAKE(html_to_text("<b>x</b> <= y and z <"), "x <= y and z <");
+    CHECK_TAKE(html_to_text("a<!-- 1 < 2 -->b"), "ab");
 
     CHECK_TAKE(truncated("short", 5), "short");
     CHECK_TAKE(truncated("one two three", 9), "one two\xE2\x80\xA6");
@@ -64,6 +67,11 @@ static void test_text(void)
     CHECK_TAKE(truncated("\xC3\xA8\xC3\xA8\xC3\xA8\xC3\xA8", 3), "\xC3\xA8\xC3\xA8\xE2\x80\xA6");
     CHECK_TAKE(truncated("\xC3\xA8\xC3\xA8\xC3\xA8", 3), "\xC3\xA8\xC3\xA8\xC3\xA8");
     CHECK_TAKE(truncated("abc", 1), "\xE2\x80\xA6");
+
+    CHECK(message_length("") == 0);
+    CHECK(message_length("<b>a&amp;b</b>\n<a href=\"https://e.com\">c</a>") == 5);
+    CHECK(message_length("\xC3\xA8\xE2\x82\xAC\xF0\x9F\x98\x80") == 4);
+    CHECK(message_length("a & b; <") == 7);
 }
 
 static void test_template(void)
@@ -193,6 +201,85 @@ static void test_bad_feeds(void)
     feed_free(&f);
 }
 
+/* Checks the only item of a feed, or that the feed is refused if title is NULL. */
+static void check_item(int line, const char *xml, const char *base, const char *title,
+                       const char *link)
+{
+    feed f;
+    bool ok = feed_parse(xml, strlen(xml), base, &f);
+    check(line, "feed_parse", ok == (title != NULL));
+    if (ok && title) {
+        check(line, "one item", f.count == 1);
+        if (f.count == 1) {
+            char *text = html_to_text(f.items[0].title);
+            check_string(line, "title", text, title);
+            check_string(line, "link", f.items[0].link, link);
+            free(text);
+        }
+    }
+    feed_free(&f);
+}
+
+#define RSS(content) "<rss><channel><item>" content "</item></channel></rss>"
+#define CHECK_TITLE(xml, title) check_item(__LINE__, xml, "https://e.com/rss", title, NULL)
+#define CHECK_LINK(base, link, want) \
+    check_item(__LINE__, RSS("<title>T</title><link>" link "</link>"), base, "T", want)
+
+static void test_links(void)
+{
+    CHECK_LINK("https://user:p@ss@e.com/a/rss?key=SECRET#x", "/news/1", "https://e.com/news/1");
+    CHECK_LINK("https://e.com/a/rss?key=SECRET", "#top", "https://e.com/a/rss#top");
+    CHECK_LINK("https://e.com?user=a@b", "post", "https://e.com/post");
+    CHECK_LINK("https://e.com/a/rss", "?p=1&amp;q=%20", "https://e.com/a/rss?p=1&q=%20");
+    CHECK_LINK("https://e.com/rss", "/perch\xC3\xA9 no", "https://e.com/perch%C3%A9%20no");
+    CHECK_LINK("https://e.com/\xC3\xA9/rss", "post", "https://e.com/%C3%A9/post");
+    CHECK_LINK("https://e.com/rss", "https://x.com/\xC3\xA9", "https://x.com/\xC3\xA9");
+    CHECK_LINK("https://e.com/rss", "javascript:alert(1)", NULL);
+}
+
+static void test_repairs(void)
+{
+    CHECK_TITLE("<?xml version='1.0' encoding='UTF-8'?>" RSS("<title>caff\xE8 \xC3\xA8 x</title>"),
+                "caff\xC3\xA8 \xC3\xA8 x");
+    CHECK_TITLE(RSS("<title><![CDATA[caff\xE8 \x92]]></title>"), "caff\xC3\xA8 \xEF\xBF\xBD");
+    CHECK_TITLE("<?xml version='1.0' encoding='ISO-8859-1'?>" RSS("<title>caff\xE8</title>"),
+                "caff\xC3\xA8");
+    /* Its bytes must survive the repair of something else. */
+    CHECK_TITLE("<?xml version='1.0' encoding='ISO-8859-1'?>" RSS("<title>caff\xE8 & t</title>"),
+                "caff\xC3\xA8 & t");
+    CHECK_TITLE(RSS("<title>a&#x1F;b&#0;c&#xFFFF;d&#99999999999;e</title>"), "abcde");
+    CHECK_TITLE(RSS("<title>a&#8230 b &#x41; &</title>"), "a\xE2\x80\xA6 b A &");
+    CHECK_TITLE(RSS("<title>a\xEF\xBF\xBF\xED\xA0\x80"
+                    "b</title>"),
+                "a\xC3\xAD \xEF\xBF\xBD"
+                "b");
+    CHECK_TITLE("\xEF\xBB\xBF\r\n<?xml version='1.0'?>" RSS("<title>T</title>"), "T");
+    CHECK_TITLE("\xEF\xBB\xBF<?xml version='1.0'?>" RSS("<title>T</title>"), "T");
+    CHECK_TITLE("<!DOCTYPE rss PUBLIC 'x' 'http://e.com/rss-0.91.dtd'>" RSS(
+                    "<title>Caff&egrave; x</title>"),
+                "Caff\xC3\xA8 x");
+    printf("(the error below is expected)\n");
+    fflush(stdout);
+    CHECK_TITLE("<rss><channel><item><title>caff\xE8</title></item><item><tit", NULL);
+}
+
+static void test_atom_authors(void)
+{
+    feed f;
+    CHECK(parse_string("<feed xmlns='http://www.w3.org/2005/Atom'><author><name>A &amp; B</name>"
+                       "</author><entry><title>1</title></entry>"
+                       "<entry><title>2</title><author><name>C</name></author></entry>"
+                       "<entry><title>3</title><source><title>S</title></source></entry></feed>",
+                       &f));
+    CHECK(f.count == 3);
+    if (f.count == 3) {
+        CHECK_STR(f.items[0].author, "A &amp; B");
+        CHECK_STR(f.items[1].author, "C");
+        CHECK_STR(f.items[2].author, NULL); /* not by the author of this feed */
+    }
+    feed_free(&f);
+}
+
 static bool loads(const char *name, const char *value)
 {
     static const char *const names[] = {"TELEGRAM_BOT_TOKEN",
@@ -237,6 +324,12 @@ static void test_config(void)
     CHECK(!loads("FEED_URL", "file:///etc/passwd"));
     CHECK(!loads("DATABASE_URL", ""));
     CHECK(!loads("DATABASE_URL", "postgres//u:secret@h/d"));
+    CHECK(!loads("DATABASE_URL", "postgresql://u:p@ss@h/d"));
+    CHECK(!loads("DATABASE_URL", "postgresql://u:p/ss@h/d"));
+    CHECK(loads("DATABASE_URL", "postgresql://u:p%40ss@h1:5432,h2:5433/d"));
+    CHECK(loads("DATABASE_URL", "postgresql://u:p@[::1]:5432/d"));
+    CHECK(loads("DATABASE_URL", "postgresql:///d?host=/tmp"));
+    CHECK(loads("DATABASE_URL", "host=@abstract user=u"));
     CHECK(!loads("POLL_INTERVAL", "5m"));
     CHECK(!loads("POLL_INTERVAL", "0"));
     CHECK(!loads("DISABLE_PREVIEW", "maybe"));
@@ -249,6 +342,9 @@ int main(void)
     test_template();
     test_feeds();
     test_bad_feeds();
+    test_links();
+    test_repairs();
+    test_atom_authors();
     test_config();
     xmlCleanupParser();
     printf("%d checks, %d failures\n", checks, failures);

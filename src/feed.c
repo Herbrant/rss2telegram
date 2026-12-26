@@ -1,11 +1,14 @@
 #include "feed.h"
 
+#include <libxml/entities.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
 #include <libxml/uri.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "text.h"
 #include "util.h"
@@ -35,8 +38,10 @@ static xmlNode *child(const xmlNode *parent, const char *ns, const char *name)
     return NULL;
 }
 
-/* Entity references are skipped on purpose: expanding them would allow
- * "billion laughs" documents. */
+/* References to declared entities are skipped on purpose: expanding them would
+ * allow "billion laughs" documents. Undeclared ones get here only if the feed
+ * names an external DTD, which is not loaded: they are HTML entities, which
+ * html_to_text() decodes later. */
 static void collect_text(strbuf *out, const xmlNode *parent)
 {
     for (const xmlNode *node = parent->children; node; node = node->next) {
@@ -44,6 +49,11 @@ static void collect_text(strbuf *out, const xmlNode *parent)
             sb_puts(out, (const char *)node->content);
         else if (node->type == XML_ELEMENT_NODE)
             collect_text(out, node);
+        else if (node->type == XML_ENTITY_REF_NODE && !xmlGetDocEntity(node->doc, node->name)) {
+            sb_putc(out, '&');
+            sb_puts(out, (const char *)node->name);
+            sb_putc(out, ';');
+        }
     }
 }
 
@@ -108,6 +118,43 @@ static char *atom_html(const xmlNode *node)
     return trimmed(sb_take(&out));
 }
 
+/* libxml2 refuses spaces and non-ASCII characters in URLs, common in real links. */
+static xmlChar *escape_url(const char *url)
+{
+    return xmlURIEscapeStr((const xmlChar *)url, (const xmlChar *)";/?:@&=+$,#[]%");
+}
+
+/* The part of the feed's URL that relative links need. The rest may hold
+ * credentials, which must not end up in a published link. */
+static xmlChar *public_base(const char *url)
+{
+    strbuf out = {0};
+    const char *scheme_end = strstr(url, "://");
+    if (scheme_end) {
+        const char *host = scheme_end + 3;
+        sb_append(&out, url, (size_t)(host - url));
+        for (const char *end = host + strcspn(host, "/?#"), *p = host; p < end; p++) {
+            if (*p == '@')
+                host = p + 1;
+        }
+        url = host;
+    }
+    sb_append(&out, url, strcspn(url, "?#"));
+    xmlChar *base = escape_url(out.data);
+    sb_free(&out);
+    return base;
+}
+
+static xmlChar *build_uri(const char *link, const xmlChar *base)
+{
+    xmlChar *safe_link = escape_url(link);
+    xmlChar *safe_base = escape_url((const char *)base); /* may come from xml:base */
+    xmlChar *absolute = safe_link && safe_base ? xmlBuildURI(safe_link, safe_base) : NULL;
+    xmlFree(safe_link);
+    xmlFree(safe_base);
+    return absolute;
+}
+
 /* Makes the link absolute; drops it if it is not a usable web address. */
 static char *resolve_link(const xmlNode *node, char *link)
 {
@@ -115,7 +162,7 @@ static char *resolve_link(const xmlNode *node, char *link)
         return NULL;
     if (!is_http_url(link)) {
         xmlChar *base = xmlNodeGetBase(node->doc, (xmlNode *)node);
-        xmlChar *absolute = base ? xmlBuildURI((const xmlChar *)link, base) : NULL;
+        xmlChar *absolute = base ? build_uri(link, base) : NULL;
         if (absolute) {
             free(link);
             link = xstrdup((const char *)absolute);
@@ -145,6 +192,18 @@ static char *atom_link(const xmlNode *entry)
     return NULL;
 }
 
+static char *atom_author(const xmlNode *parent)
+{
+    const xmlNode *author = child(parent, NS_ATOM, "author");
+    char *name = author ? node_text(child(author, NS_ATOM, "name")) : NULL;
+    if (!name)
+        return NULL;
+    strbuf escaped = {0};
+    html_escape(&escaped, name);
+    free(name);
+    return sb_take(&escaped);
+}
+
 static void parse_atom_entry(const xmlNode *entry, feed_item *item)
 {
     item->id = node_text(child(entry, NS_ATOM, "id"));
@@ -153,15 +212,10 @@ static void parse_atom_entry(const xmlNode *entry, feed_item *item)
     item->description = atom_html(child(entry, NS_ATOM, "summary"));
     if (!item->description)
         item->description = atom_html(child(entry, NS_ATOM, "content"));
-    const xmlNode *author = child(entry, NS_ATOM, "author");
-    if (author)
-        author = child(author, NS_ATOM, "name");
-    if (author) {
-        char *name = node_text(author);
-        strbuf escaped = {0};
-        html_escape(&escaped, name ? name : "");
-        free(name);
-        item->author = trimmed(sb_take(&escaped));
+    item->author = atom_author(entry);
+    if (!item->author) { /* then it is the author of the feed the entry comes from */
+        const xmlNode *source = child(entry, NS_ATOM, "source");
+        item->author = atom_author(source ? source : entry->parent);
     }
     item->date = node_text(child(entry, NS_ATOM, "published"));
     if (!item->date)
@@ -239,35 +293,145 @@ static void add_items(feed *out, const xmlNode *parent, bool atom)
     }
 }
 
-/* Fixes the two mistakes that most often make real feeds invalid XML: HTML
- * entities or bare ampersands outside CDATA, and stray control characters.
- * "&nbsp;" becomes "&amp;nbsp;", which html_to_text() decodes later. */
+static bool is_xml_char(uint32_t c)
+{
+    return c == '\t' || c == '\n' || c == '\r' || (c >= 0x20 && c <= 0xD7FF) ||
+           (c >= 0xE000 && c <= 0xFFFD) || (c >= 0x10000 && c <= 0x10FFFF);
+}
+
+/* Length of the UTF-8 character at s, or 0 if it is not valid. */
+static size_t utf8_char(const char *s, size_t len, uint32_t *c)
+{
+    static const uint32_t smallest[] = {0, 0, 0x80, 0x800, 0x10000};
+    unsigned char first = (unsigned char)*s;
+    size_t n = first < 0x80       ? 1
+               : first >> 5 == 6  ? 2
+               : first >> 4 == 14 ? 3
+               : first >> 3 == 30 ? 4
+                                  : 0;
+    if (!n || n > len)
+        return 0;
+    *c = n == 1 ? first : first & (0x7Fu >> n);
+    for (size_t i = 1; i < n; i++) {
+        if (((unsigned char)s[i] & 0xC0) != 0x80)
+            return 0;
+        *c = *c << 6 | ((unsigned char)s[i] & 0x3F);
+    }
+    bool surrogate = *c >= 0xD800 && *c <= 0xDFFF;
+    return *c < smallest[n] || *c > 0x10FFFF || surrogate ? 0 : n;
+}
+
+/* Length of the numeric character reference at s, or 0 if it is not one. */
+static size_t char_reference(const char *s, size_t len, uint32_t *c)
+{
+    if (len < 4 || memcmp(s, "&#", 2) != 0)
+        return 0;
+    bool hex = s[2] == 'x';
+    size_t start = hex ? 3 : 2;
+    size_t i = start;
+    *c = 0;
+    for (; i < len; i++) {
+        char d = s[i];
+        uint32_t digit;
+        if (d >= '0' && d <= '9')
+            digit = (uint32_t)(d - '0');
+        else if (hex && ((d >= 'a' && d <= 'f') || (d >= 'A' && d <= 'F')))
+            digit = (uint32_t)((d | 0x20) - 'a' + 10);
+        else
+            break;
+        if (*c <= 0x10FFFF) /* larger ones are illegal anyway */
+            *c = *c * (hex ? 16 : 10) + digit;
+    }
+    return i > start && i < len && s[i] == ';' ? i + 1 : 0;
+}
+
+static bool is_utf8_document(const char *s, size_t len)
+{
+    if (len >= 2 && (!memcmp(s, "\xFF\xFE", 2) || !memcmp(s, "\xFE\xFF", 2)))
+        return false; /* UTF-16 */
+    char declaration[256];
+    size_t n = len < sizeof declaration ? len : sizeof declaration - 1;
+    memcpy(declaration, s, n);
+    declaration[n] = '\0';
+    char *end = strstr(declaration, "?>");
+    if (strncmp(declaration, "<?xml", 5) != 0 || !end)
+        return true;
+    *end = '\0';
+    const char *encoding = strstr(declaration, "encoding");
+    if (!encoding)
+        return true;
+    encoding += strlen("encoding");
+    encoding += strspn(encoding, " \t\r\n=\"'");
+    return !strncasecmp(encoding, "utf-8", 5) || !strncasecmp(encoding, "utf8", 4);
+}
+
+/* Fixes the mistakes that most often make real feeds invalid XML: HTML entities
+ * or bare ampersands outside CDATA, characters that XML forbids, and bytes that
+ * are not UTF-8, taken as Latin-1. "&nbsp;" becomes "&amp;nbsp;", which
+ * html_to_text() decodes later. */
 static char *repair_xml(const char *s, size_t len, size_t *out_len)
 {
-    static const char *const valid[] = {"&amp;", "&lt;", "&gt;", "&quot;", "&apos;", "&#"};
+    static const char *const valid[] = {"&amp;", "&lt;", "&gt;", "&quot;", "&apos;"};
     strbuf out = {0};
     bool cdata = false;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        if (c < 0x20 && c != '\t' && c != '\n' && c != '\r')
+    bool utf8 = is_utf8_document(s, len);
+    for (size_t i = 0; i < len;) {
+        unsigned char byte = (unsigned char)s[i];
+        uint32_t c = byte;
+        size_t size = utf8 ? utf8_char(s + i, len - i, &c) : 1;
+        if (!size) {
+            if (byte < 0xA0) { /* a control character in Latin-1 */
+                sb_puts(&out, "\xEF\xBF\xBD");
+            } else {
+                sb_putc(&out, (char)(0xC0 | byte >> 6));
+                sb_putc(&out, (char)(0x80 | (byte & 0x3F)));
+            }
+            i++;
             continue;
+        }
+        if (!is_xml_char(c)) {
+            i += size;
+            continue;
+        }
         if (!cdata && len - i >= 9 && !memcmp(s + i, "<![CDATA[", 9))
             cdata = true;
         else if (cdata && len - i >= 3 && !memcmp(s + i, "]]>", 3))
             cdata = false;
-        sb_putc(&out, s[i]);
-        if (c != '&' || cdata)
-            continue;
-        bool known = false;
-        for (size_t k = 0; k < sizeof valid / sizeof *valid; k++) {
-            size_t n = strlen(valid[k]);
-            known = known || (len - i >= n && !memcmp(s + i, valid[k], n));
+        if (c == '&' && !cdata) {
+            size_t reference = char_reference(s + i, len - i, &c);
+            if (reference && !is_xml_char(c)) {
+                i += reference;
+                continue;
+            }
+            bool known = reference > 0;
+            for (size_t k = 0; k < sizeof valid / sizeof *valid; k++) {
+                size_t n = strlen(valid[k]);
+                known = known || (len - i >= n && !memcmp(s + i, valid[k], n));
+            }
+            sb_puts(&out, known ? "&" : "&amp;");
+        } else {
+            sb_append(&out, s + i, size);
         }
-        if (!known)
-            sb_puts(&out, "amp;");
+        i += size;
     }
     *out_len = out.len;
     return sb_take(&out);
+}
+
+/* Whitespace is illegal before <?xml, but common, even after a byte order mark. */
+static void skip_leading_space(const char **data, size_t *len)
+{
+    while (*len) {
+        size_t n = 0;
+        if (**data && strchr(" \t\r\n", **data))
+            n = 1;
+        else if (*len > 3 && !memcmp(*data, "\xEF\xBB\xBF", 3) && (*data)[3] != '<')
+            n = 3;
+        if (!n)
+            return;
+        *data += n;
+        *len -= n;
+    }
 }
 
 static xmlDocPtr read_xml(const char *data, size_t len, const char *base_url)
@@ -290,21 +454,22 @@ void feed_init(void)
 bool feed_parse(const char *data, size_t len, const char *base_url, feed *out)
 {
     *out = (feed){0};
-    while (len && strchr(" \t\r\n", *data) && *data) /* illegal before <?xml, but common */
-        data++, len--;
+    skip_leading_space(&data, &len);
     if (!len || len > INT_MAX / 2) {
         log_error("The feed is empty or too large");
         return false;
     }
 
-    xmlDocPtr doc = read_xml(data, len, base_url);
+    xmlChar *base = public_base(base_url);
+    xmlDocPtr doc = read_xml(data, len, (const char *)base);
     if (!doc) {
         size_t repaired_len;
         char *repaired = repair_xml(data, len, &repaired_len);
         if (repaired_len <= INT_MAX)
-            doc = read_xml(repaired, repaired_len, base_url);
+            doc = read_xml(repaired, repaired_len, (const char *)base);
         free(repaired);
     }
+    xmlFree(base);
     const xmlNode *root = doc ? xmlDocGetRootElement(doc) : NULL;
     bool ok = true;
     if (!root) {

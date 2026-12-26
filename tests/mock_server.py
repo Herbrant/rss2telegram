@@ -20,6 +20,8 @@ class Mock:
         self.sent = []  # accepted messages, as dicts
         self.attempts = []  # (time, form) of every sendMessage call
         self.replies = []  # scripted (status, body) replies, used in order
+        self.send_delay = 0  # seconds between accepting a message and replying
+        self.description = ""  # of every item
         self.chat_reply = (200, {"ok": True, "result": {}})
         self.feed_status = []  # status of every feed reply
         mock = self
@@ -64,14 +66,17 @@ class Mock:
                     self.reply(200)
                     return
                 form = {k: v[0] for k, v in parse_qs(data).items()}
+                delay = 0
                 with mock.lock:
                     if url.path.endswith("/getChat"):
                         status, body = mock.chat_reply
                     else:
+                        delay = mock.send_delay
                         mock.attempts.append((time.monotonic(), form))
                         status, body = mock.replies.pop(0) if mock.replies else (200, {"ok": True})
                         if status == 200:
                             mock.sent.append(form)
+                time.sleep(delay)
                 self.reply(status, json.dumps(body).encode())
 
         self.server = ThreadingHTTPServer((host, port), Handler)
@@ -97,8 +102,8 @@ class Mock:
     def feed_xml(self):
         items = "".join(
             "<item><title>%s</title><guid isPermaLink='false'>%s</guid>"
-            "<link>https://example.com/%d</link></item>"
-            % (escape(t), escape(t), len(self.items) - i)
+            "<link>https://example.com/%d</link><description>%s</description></item>"
+            % (escape(t), escape(t), len(self.items) - i, escape(self.description))
             for i, t in enumerate(self.items)
         )
         return (

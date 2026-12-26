@@ -49,7 +49,8 @@ The template uses [Telegram's HTML](https://core.telegram.org/bots/api#html-styl
 with `\n` for a line break and these placeholders: `{title}`, `{link}`,
 `{description}`, `{author}`, `{date}` (as written in the feed) and `{feed}` (the
 feed's title). Values are converted to plain text and escaped. Blank lines left by
-empty values are collapsed.
+empty values are collapsed. Author, date and feed title are cut to 256 characters, and
+the description is shortened further if the message would exceed Telegram's limit.
 
 ```
 MESSAGE_TEMPLATE=<b>{title}</b>\n{description}\n\n<a href="{link}">Read more</a>
@@ -112,7 +113,8 @@ If the file is not readable by every user, add `--user` with the ID of its owner
 - Items go out in reverse feed order (oldest first), 3 seconds apart to respect
   Telegram's limits.
 - Unchanged feeds that support `ETag` or `Last-Modified` cost one small request
-  and no database access.
+  and no database access, except for a full download every 12 hours that keeps the
+  history up to date.
 - The bot exits with an error if the configuration is invalid or Telegram rejects
   the token or the chat. Other failures are logged and retried.
 - The advisory lock needs a direct connection or a session-mode pooler, not
